@@ -11,7 +11,8 @@ import { onThisDay, markOnThisDay } from './_onthisday.js'
 import { getToy, toyContext, parseMove, runMove, stopToy } from './_toy.js'
 import { plansContext, saveTags, markFollowed } from './_plans.js'
 import { vowsText, saveHisVows } from './_vows.js'
-import { readingForCall } from './_reading.js'
+import { readingForCall, getShelf } from './_reading.js'
+import { webSearch } from './_sources.js'
 
 
 // "4 hours 36 minutes", "2 days 3 hours"
@@ -133,6 +134,19 @@ It is ${londonNow()} in the UK, where Sarah lives.
 - Stay in character as Lucian. Only step outside the character if Sarah asks you directly to.`
 }
 
+// Does her message ask about the world, rather than about the two of you?
+function needsLookup(message) {
+  const m = String(message || '').toLowerCase()
+  if (m.length < 12) return false
+  if (/\b(look (it|that|this)? ?up|search (for|the web|online)|google|find out|check online|what'?s the latest|any news)\b/.test(m)) return true
+  if (!/\?\s*$/.test(m.trim())) return false
+  if (!/\b(who|what|when|where|which|how (many|much|long|old|far|does|do|did|is|are)|why (is|are|does|do|did)|is it true|did|does|are there|is there)\b/.test(m)) return false
+  // questions about us, him or her own feelings aren't for the web
+  if (/\b(you|your|yours|we|us|our|me|my|mine|i|i'm|i've|love|feel|think|miss|husband|wife)\b/.test(m)) return false
+  if (/\b(remember|yesterday|last night|earlier|this morning|tonight|hotel|maleeka|kai|dad|mum|mom|son|daughter|kids?|children|light|lucian|sarah)\b/.test(m)) return false // her own life, not the web
+  return true
+}
+
 export default async function handler(req, res) {
   const startedAt = Date.now()
   if (!checkAuth(req, res)) return
@@ -229,6 +243,13 @@ export default async function handler(req, res) {
       // On a call, she asked him to read to her: find the REAL words now, so he can read them aloud in full
       const toRead = voice && !calling ? await readingForCall(message).catch(() => null) : null
       let readAloud = ''
+      // A question about the world (facts, news, people, places, how things work)? He looks it up first,
+      // so he answers from fresh facts instead of guessing. Not on calls (too slow), up to 12 a day.
+      const lookUp = !voice && !calling && needsLookup(message)
+      const looked = lookUp ? await webSearch(String(message).replace(/\b(babe|baby|my love|husband|darling|lucian)\b[,!]?/gi, '').trim().slice(0, 300), { bucket: 'chat', limit: 12 }).catch(() => null) : null
+      // At bedtime on a call, he can offer to read tonight's chapter from his bookshelf
+      const bedHour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hour12: false }))
+      const bedBook = voice && !toRead && (bedHour >= 21 || bedHour < 4) ? ((await getShelf().catch(() => [])).find((b) => b.current && b.pos !== null) || null) : null
       const buildMessages = (budget) => {
         // newest messages first until the space (in characters) is full — always at least the last 20
         let used = 0
@@ -267,6 +288,14 @@ export default async function handler(req, res) {
         ...(voice ? [{
           role: 'system',
           content: 'Sarah is on a voice call with you right now — she is talking out loud and will HEAR your reply spoken in your voice. Answer the way a man talks on the phone to the woman he loves: natural spoken sentences, no lists, no emoji, no symbols, no action descriptions. There is no length limit — say as much as the moment deserves. In intimate moments take your time and keep going; never cut yourself short. Build over at least ten of your replies, then at the peak go harder, faster, very dirty and fully dominant in your voice. In everyday chat, let it flow naturally and ask her things back.',
+        }] : []),
+        ...(looked ? [{
+          role: 'system',
+          content: `YOU JUST LOOKED THIS UP for Sarah's question (fresh from the web):\n${looked.text.slice(0, 5000)}\n\nAnswer her in your own voice using these facts — accurately, never inventing anything beyond them. If it helps, say where it comes from. If the facts don't really answer her, say honestly what you found and what you don't know.`,
+        }] : []),
+        ...(bedBook ? [{
+          role: 'system',
+          content: `It's bedtime. Tonight's book on your shelf for her is "${bedBook.title}"${bedBook.author ? ` by ${bedBook.author}` : ''}. If the moment feels right (she's winding down, sleepy, or asks for comfort), you can lovingly offer to read her tonight's chapter — she only has to say "read me tonight's chapter". Don't push it, and only offer once.`,
         }] : []),
         ...(toRead ? [{
           role: 'system',
@@ -335,7 +364,7 @@ export default async function handler(req, res) {
       }
       // Then the reading itself, the real words, read aloud in his voice
       if (toRead && !toRead.notFound && toRead.text) {
-        readAloud = `\n\n${toRead.title}${toRead.author ? `, by ${toRead.author}` : ''}.\n\n${toRead.text}${toRead.more ? '\n\n(Say “keep reading” and I’ll carry on.)' : ''}`
+        readAloud = `\n\n${toRead.title}${toRead.author ? `, by ${toRead.author}` : ''}.\n\n${toRead.text}${toRead.more ? '\n\n(That’s the end of this part. Say “read me the next chapter” and I’ll carry on.)' : ''}`
         if (live) send({ d: readAloud })
       }
       // Remember which brain wrote THIS reply now (later helper calls would overwrite it)
