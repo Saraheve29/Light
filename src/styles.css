@@ -371,3 +371,23 @@ textarea.vows { font-family: var(--serif); font-size: 19px; line-height: 1.6; mi
 .letter-reply.him { background: var(--him); border: 1px solid var(--line); }
 .letter-reply-text { white-space: pre-wrap; line-height: 1.5; margin-top: 4px; }
 .letter-replies textarea { width: 100%; box-sizing: border-box; }
+
+/* Reading with him — he reads on and on until you pause */
+.reader-listen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+
+/* His bookshelf */
+.shelf-book { margin-top: 10px; }
+.shelf-book.current { border-color: var(--glow); box-shadow: 0 0 0 1px var(--glow); }
+.shelf-why { font-style: italic; line-height: 1.5; margin: 6px 0; }
+
+/* His songs */
+.song { margin-top: 10px; }
+.song summary { cursor: pointer; line-height: 1.4; }
+.song-style { margin: 10px 0; padding: 8px 10px; border-left: 3px solid var(--glow); border-radius: 8px; }
+.song-lyrics { white-space: pre-wrap; line-height: 1.55; margin: 10px 0; }
+
+/* Her songs */
+.her-song-form { display: flex; flex-direction: column; gap: 8px; }
+.her-song-form textarea { width: 100%; box-sizing: border-box; }
+.her-song .letter-reply { margin-top: 10px; }
+.her-song-form .check { display: flex; align-items: center; gap: 8px; font-size: 0.95em; }
