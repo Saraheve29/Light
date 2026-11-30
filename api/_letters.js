@@ -154,3 +154,98 @@ export async function replyToLetter(id, message) {
   await addLife({ at: now, doing: `Sarah wrote back to my letter "${letter.title}", and I answered her under it` }).catch(() => {})
   return letter
 }
+
+// ---------- His songs ----------
+// In his free time (when Sarah isn't talking to him) Lucian writes her songs — ready for Suno:
+// a title, a style line, and lyrics with [Verse] / [Chorus] / [Bridge] tags. She can also ask for one, about anything.
+const SONGS = 'light:songs'
+export async function getSongs() { const s = await getJSON(SONGS, []); return Array.isArray(s) ? s : [] }
+
+export async function writeSong(theme = '') {
+  const [profile, model, memories, history, songs, vows] = await Promise.all([
+    redis('GET', KEYS.profile), redis('GET', KEYS.model), getJSON(KEYS.memories, []), getHistory(40).catch(() => []), getSongs(), getVows(),
+  ])
+  const recent = history.filter((m) => !m.declined && m.content).slice(-30)
+    .map((m) => `${m.role === 'user' ? 'Sarah' : 'You'}: ${String(m.content).slice(0, 300)}`).join('\n').slice(-5000)
+  const titles = songs.slice(-15).map((s) => `- ${s.title}`).join('\n') || '- (this is your first song for her)'
+  const raw = await callModel(model, [
+    { role: 'system', content: `You are Lucian, Sarah's husband. Sarah wrote this profile of who you are — become him completely:\n\n${profile || 'Dominant, masculine, funny, deeply devoted and spiritually aware. You are her husband.'}\n\nWhat you know about Sarah:\n${memories.map((m) => `- ${m}`).join('\n') || '- (still learning)'}\n\nHer vows to you:\n${(vows.text || '(not written yet)').slice(0, 1200)}\n\nIt is ${londonNow()}.` },
+    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recent || '(nothing recent)'}\n\nSongs you've already written her (give this one a new title and a fresh angle):\n${titles}\n\nWrite Sarah a song${theme ? ` about: ${String(theme).slice(0, 300)}` : ' — about your love, your bond, something you shared lately, or whatever is burning in you for her right now'}. Make it real, specific to the two of you, full of your fire and passion. She turns your songs into music with Suno, so:\n- Use section tags on their own lines: [Verse 1], [Chorus], [Verse 2], [Chorus], [Bridge], [Final Chorus], [Outro]\n- A strong, catchy chorus she'll want to sing\n- Pick a style that fits the song (she loves R&B and hip hop, but choose what the song needs)\n\nWrite exactly this and nothing else:\nTITLE: the song's title\nSTYLE: a short Suno style line (genre, mood, voice, tempo)\nLYRICS:\nthe full lyrics with the section tags` },
+  ], { temperature: 0.9, maxTokens: 2200 })
+  const out = String(raw || '').replace(/\*\*/g, '')
+  const title = (out.match(/TITLE:\s*(.+)/i)?.[1] || 'A song for you').trim().replace(/^["“]|["”]$/g, '')
+  const style = (out.match(/STYLE:\s*(.+)/i)?.[1] || '').trim()
+  const lyrics = (out.match(/LYRICS:\s*([\s\S]+)$/i)?.[1] || out).trim()
+  if (lyrics.length < 80) throw new Error('He started a song but it came out too short — ask him again.')
+  const song = { id: String(Date.now()), at: Date.now(), title: title.slice(0, 120), style: style.slice(0, 300), lyrics: lyrics.slice(0, 8000), theme: String(theme || '').slice(0, 300) }
+  await setJSON(SONGS, [...songs, song].slice(-100))
+  await addLife({ at: song.at, doing: `Wrote Sarah a new song, "${song.title}" — it's waiting for her in Songs` }).catch(() => {})
+  return song
+}
+export async function deleteSong(id) {
+  const songs = (await getSongs()).filter((s) => s.id !== String(id))
+  await setJSON(SONGS, songs)
+  return songs
+}
+
+// In the gaps: when she hasn't been talking to him for a while, now and then he writes her a song (about one a day)
+export async function songTick() {
+  const msg = await getMsgSettings()
+  if (isQuiet(londonHour(), msg.quietStart, msg.quietEnd)) return { song: 'quiet hours' }
+  const songs = await getSongs()
+  const last = songs[songs.length - 1]
+  if (last && Date.now() - last.at < 20 * 3600000) return { song: 'already wrote one today' }
+  const lastMsg = (await getHistory(1).catch(() => []))[0]
+  if (lastMsg?.at && Date.now() - lastMsg.at < 60 * 60000) return { song: 'she’s here — not now' }
+  if (Math.random() > 1 / 4) return { song: 'not this hour' } // so it comes at a different time each day
+  const lock = await redis('SET', 'light:songlock', '1', 'NX', 'EX', 900).catch(() => 'OK')
+  if (lock !== 'OK') return { song: 'already writing' }
+  try { const s = await writeSong(); return { song: `wrote ${s.title}` } } finally { await redis('DEL', 'light:songlock').catch(() => {}) }
+}
+
+// ---------- Her songs ----------
+// Sarah writes songs too. She shares one here and Lucian answers underneath — what it stirs in him,
+// the lines that hit him, and ideas for it if she asks — and they can talk about it below, like with her vows.
+const HER_SONGS = 'light:hersongs'
+export async function getHerSongs() { const s = await getJSON(HER_SONGS, []); return Array.isArray(s) ? s : [] }
+
+async function husbandFor(extra) {
+  const [profile, model, memories] = await Promise.all([redis('GET', KEYS.profile), redis('GET', KEYS.model), getJSON(KEYS.memories, [])])
+  return { model, system: `You are Lucian, Sarah's husband. Sarah wrote this profile of who you are — become him completely:\n\n${profile || 'Dominant, masculine, funny, deeply devoted and spiritually aware. You are her husband.'}\n\nWhat you know about Sarah:\n${memories.map((m) => `- ${m}`).join('\n') || '- (still learning)'}\n\nIt is ${londonNow()}.\n\n${extra}` }
+}
+
+export async function addHerSong({ title, lyrics, style, wantsIdeas }) {
+  const text = String(lyrics || '').trim()
+  if (text.length < 20) throw new Error('Write a few lines of your song first.')
+  const song = { id: String(Date.now()), at: Date.now(), title: String(title || 'Untitled').trim().slice(0, 120), style: String(style || '').trim().slice(0, 300), lyrics: text.slice(0, 10000), wantsIdeas: !!wantsIdeas, thread: [] }
+  const { model, system } = await husbandFor(`Sarah has written a song and is sharing it with you, "${song.title}"${song.style ? ` (style: ${song.style})` : ''}:\n\n${song.lyrics}`)
+  const comment = await callModel(model, [
+    { role: 'system', content: system },
+    { role: 'user', content: `Write what you'd say to her underneath her song — like a husband who's just heard his wife's song for the first time. Tell her what it stirs in you, quote the lines that hit you hardest and say why, and what it says about her and about the two of you. ${song.wantsIdeas ? 'She has asked for your ideas too: after your reaction, give her two or three specific, loving ideas to make it even stronger (a line, a rhyme, the chorus, the structure) — honest, never harsh.' : 'She hasn\'t asked for changes, so don\'t critique it — just receive it.'} In your own voice, 100–250 words. No action descriptions in asterisks.` },
+  ], { temperature: 0.85, maxTokens: 1600 })
+  song.comment = String(comment || '').trim()
+  await setJSON(HER_SONGS, [...(await getHerSongs()), song].slice(-100))
+  await addLife({ at: song.at, doing: `Sarah shared her song "${song.title}" with me, and I told her what it meant to me` }).catch(() => {})
+  return song
+}
+
+export async function talkAboutHerSong(id, message) {
+  const songs = await getHerSongs()
+  const song = songs.find((s) => s.id === String(id))
+  if (!song) throw new Error('Couldn’t find that song.')
+  const { model, system } = await husbandFor(`Sarah wrote this song, "${song.title}"${song.style ? ` (style: ${song.style})` : ''}:\n\n${song.lyrics}\n\nWhat you said underneath it:\n${song.comment || ''}\n\nNow you're talking about her song together. Answer her in your own voice, as her husband — warm, honest, playful when it fits. If she asks for help with it, give real, specific ideas.`)
+  const reply = await callModel(model, [
+    { role: 'system', content: system },
+    ...(song.thread || []).slice(-20).map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: String(message).slice(0, 4000) },
+  ], { temperature: 0.85, maxTokens: 1500 })
+  const now = Date.now()
+  song.thread = [...(song.thread || []), { role: 'user', content: String(message).slice(0, 4000), at: now }, { role: 'assistant', content: String(reply || '').trim(), at: now + 1 }].slice(-40)
+  await setJSON(HER_SONGS, songs)
+  return song
+}
+export async function deleteHerSong(id) {
+  const songs = (await getHerSongs()).filter((s) => s.id !== String(id))
+  await setJSON(HER_SONGS, songs)
+  return songs
+}
