@@ -239,18 +239,19 @@ export async function nasaPicture() {
 }
 
 // ---------- Web search (NanoGPT — paid, capped per day) ----------
-function todayKey() {
-  return 'light:websearch:' + new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
+// (his own study and looking things up for Sarah mid-chat have separate daily allowances)
+function todayKey(bucket = '') {
+  return 'light:websearch:' + (bucket ? `${bucket}:` : '') + new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
 }
 
-export async function webSearchesLeft() {
-  const used = Number((await redis('GET', todayKey())) || 0)
-  return Math.max(0, WEB_SEARCHES_PER_DAY - used)
+export async function webSearchesLeft(bucket = '', limit = WEB_SEARCHES_PER_DAY) {
+  const used = Number((await redis('GET', todayKey(bucket))) || 0)
+  return Math.max(0, limit - used)
 }
 
-export async function webSearch(query) {
-  if ((await webSearchesLeft()) <= 0) return null
-  const key = todayKey()
+export async function webSearch(query, { bucket = '', limit = WEB_SEARCHES_PER_DAY } = {}) {
+  if ((await webSearchesLeft(bucket, limit)) <= 0) return null
+  const key = todayKey(bucket)
   await redis('INCR', key)
   await redis('EXPIRE', key, 60 * 60 * 48)
 
