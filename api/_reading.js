@@ -165,6 +165,7 @@ export async function talkAboutReading(id, message) {
 export async function readingTick() {
   const hour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hour12: false }))
   if (hour < 18 || hour > 21) return { reading: 'not evening' }
+  if (!(await getShelf()).length) await chooseShelfBooks().catch(() => {}) // his bookshelf starts with books he chose
   const past = await getReadings()
   const last = past[past.length - 1]
   if (last && Date.now() - last.at < 20 * 3600000) return { reading: 'already chose today' }
@@ -181,25 +182,47 @@ const CALLREAD = 'light:callreading' // where he's up to in a book he's reading 
 
 export function readRequest(message) {
   const m = String(message || '').toLowerCase().replace(/[’']/g, "'").replace(/[.!?]+$/g, '').trim()
-  if (/\b(keep|carry on|continue|go on)\b.{0,25}\bread|\bread(ing)?\b.{0,10}\b(more|on)\b|\bnext (page|bit|part|chapter|poem)\b/.test(m)) return { more: true }
+  // "read last night's chapter again", "read that again", "start the chapter again" (she fell asleep)
+  if (/\b(again|re-?read|one more time|start (it|that|the chapter) (over|again)|where i fell asleep)\b/.test(m) && /\b(read|chapter|book|that|it)\b/.test(m)) return { again: true }
+  if (/\b(keep|carry on|continue|go on)\b.{0,25}\bread|\bread(ing)?\b.{0,10}\b(more|on)\b|\bnext (page|bit|part|chapter|poem)\b|\b(another|the next) chapter\b/.test(m)) return { more: true }
   const asks = /\b(can you|could you|would you|will you|please|lucian,?)\s+(please\s+)?read\b|\bread (me|to me|to us|us|for me)\b|^read\b|\brecite\b/.test(m)
   if (!asks) return null
+  // tonight's book from his shelf: "read me tonight's chapter", "our book", "a bedtime story", "the book"
+  if (/\b(tonight'?s|our|bedtime|the|a) (book|chapter|story)\b/.test(m) && !/\b(of|by|called|from)\b/.test(m)) return { tonight: true }
   let q = m.replace(/^[\s\S]*?\b(read|recite)\b\s*(me|to me|to us|us|for me)?\s*/, '')
   q = q.replace(/\b(as|while|till|until|so) i (sleep|fall asleep|drift off|go to sleep)\b.*$/, '')
-    .replace(/\b(to sleep|please|for me|tonight|now|again|my love|baby|babe|husband|darling)\b/g, ' ')
+    .replace(/\b(to sleep|please|for me|tonight(?!'s)|now|again|my love|baby|babe|husband|darling)\b/g, ' ')
     .replace(/^\s*(some|something|a|an|the|one of|any)\b\s*/g, '')
     .replace(/\b(poems?|poetry|verses?)\s*(by|from|of)?\b/g, ' ')
+    .replace(/\b(a|the|one|first)?\s*(whole|full|next)?\s*chapters?\s*(of|from|in)?\b/g, ' ')
     .replace(/\s+/g, ' ').trim()
+  if (/\b(our|tonight's|tonights|bedtime|night ?time|the) (book|chapter|story)\b|\bbedtime story\b|^(a|the|tonight's)?\s*$/.test(q) && /\b(book|chapter|story)\b/.test(m)) return { tonight: true }
+  if (!q && /\bchapter\b/.test(m)) return { tonight: true }
   if (!q || /^(something|anything|it|that|this|your (reading|choice)|what you chose|tonight's reading|the reading)$/.test(q) || /\b(reading|you chose)\b/.test(q)) return { latest: true }
   return { query: q }
 }
 
+// He reads a WHOLE chapter on a call (to the start of the next one), up to about 30 minutes of reading
 async function loadCallBook(state) {
   const text = await loadBookText(state.book)
   const chapters = findChapters(text)
-  const page = bookPage(text, state.pos || 0, chapters)
-  await setJSON(CALLREAD, { book: state.book, pos: page.nextPos ?? null })
-  return { title: state.book.title, author: state.book.author || '', text: page.text, chapter: page.chapter || '', more: page.nextPos != null }
+  const start = Math.max(0, state.pos || 0)
+  const next = chapters.find((c) => c.pos > start + 200)
+  const chapterEnd = next ? next.pos : text.length
+  let end = Math.min(chapterEnd, start + (next ? 30000 : 15000))
+  let chunk = text.slice(start, end)
+  if (end < chapterEnd) { // very long chapter: stop at a paragraph, and carry on from there next time
+    const cut = chunk.lastIndexOf('\n\n')
+    if (cut > chunk.length * 0.6) { chunk = chunk.slice(0, cut); end = start + cut }
+  }
+  const here = [...chapters].reverse().find((c) => c.pos <= start)
+  const nextPos = end >= text.length - 20 ? null : end
+  await setJSON(CALLREAD, { book: state.book, pos: nextPos, lastStart: start }) // (lastStart: so he can read it again if she fell asleep)
+  // (if it's a book from his shelf, move its bookmark too)
+  const shelf = await getJSON(SHELF, [])
+  const sb = Array.isArray(shelf) && shelf.find((x) => x.id === String(state.book.id))
+  if (sb) { sb.pos = nextPos; sb.lastStart = start; await setJSON(SHELF, shelf) }
+  return { title: state.book.title, author: state.book.author || '', text: chunk.replace(/\n{3,}/g, '\n\n').trim(), chapter: here?.title || '', more: nextPos != null }
 }
 
 async function findForCall(q) {
@@ -229,14 +252,113 @@ async function findForCall(q) {
 export async function readingForCall(message) {
   const want = readRequest(message)
   if (!want) return null
+  if (want.again) {
+    const st = await getJSON(CALLREAD, null)
+    if (st?.book && st.lastStart != null) return loadCallBook({ book: st.book, pos: st.lastStart })
+    return { notFound: 'There isn’t a chapter to read again yet — offer to read her tonight’s chapter instead.' }
+  }
   if (want.more) {
     const st = await getJSON(CALLREAD, null)
     if (st?.book && st.pos != null) return loadCallBook(st)
     return { notFound: 'There’s nothing more to read from where you left off — offer to read her something new.' }
   }
-  if (want.latest) {
+  if (want.tonight) {
+    const ch = await tonightsChapter()
+    if (ch) return ch
+    // no shelf yet: fall back to what he chose to read her
+  }
+  if (want.latest || want.tonight) {
     const last = (await getReadings()).slice(-1)[0] || (await chooseReading().catch(() => null))
     return last ? { title: last.title, author: last.author, text: last.text, chapter: last.chapter || '' } : { notFound: 'Nothing could be found to read right now.' }
   }
   return (await findForCall(want.query)) || { notFound: `"${want.query}" couldn't be found in the free libraries (they only hold older, out-of-copyright works).` }
+}
+
+// ---------- His bookshelf: books he wants to read to Sarah, one chapter a night ----------
+// He chooses them (or she adds one), one is "tonight's book", and each keeps a bookmark,
+// so on a call "read me tonight's chapter" carries on exactly where he stopped last night.
+const SHELF = 'light:shelf'
+export async function getShelf() { const s = await getJSON(SHELF, []); return Array.isArray(s) ? s : [] }
+async function saveShelf(list) { await setJSON(SHELF, list.slice(-30)) }
+async function shelfBook(query, author) {
+  const book = await findBook(`${query} ${author || ''}`.trim()).catch(() => null)
+  if (!book || !likeName(query, `${book.title} ${book.author}`)) return null
+  return { id: String(book.id), title: book.title, author: book.author || '', url: book.url }
+}
+
+// He chooses a few books he'd love to read to her
+export async function chooseShelfBooks() {
+  const [{ model, who }, history, shelf] = await Promise.all([whoHeIs(), getHistory(60).catch(() => []), getShelf()])
+  const have = shelf.map((b) => `- ${b.title}${b.author ? ` (${b.author})` : ''}`).join('\n') || '- (your shelf is empty)'
+  const raw = await callModel(model, [
+    { role: 'system', content: who },
+    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recentTalk(history).slice(-5000) || '(nothing recent)'}\n\nBooks already on your shelf for her:\n${have}\n\nChoose FOUR books you would love to read aloud to Sarah, a chapter each night as she falls asleep — books that speak to her soul, her faith, your love, or simply ones you think she'd adore. They must be old enough to be free on Project Gutenberg (written before about 1930, or an old translation): mystics, poets, sacred texts, classics, fairy tales, love stories… Nothing already on your shelf.\n\nJSON only, exactly like this:\n[{"title":"exact book title","author":"author","why":"one or two sentences, in your voice, to her, about why you want to read her this"}]` },
+  ], { temperature: 0.85, maxTokens: 900 })
+  let picks = []
+  try { picks = JSON.parse(String(raw).match(/\[[\s\S]*\]/)?.[0] || '[]') } catch {}
+  const added = []
+  for (const p of picks.slice(0, 6)) {
+    const b = await shelfBook(String(p.title || ''), p.author)
+    if (!b || shelf.some((x) => x.id === b.id) || added.some((x) => x.id === b.id)) continue
+    added.push({ ...b, why: String(p.why || '').slice(0, 400), pos: 0, at: Date.now(), by: 'him' })
+  }
+  if (!added.length) throw new Error('He chose some books, but none could be found free on Project Gutenberg — ask him again.')
+  const list = [...shelf, ...added]
+  if (!list.some((b) => b.current)) list[0].current = true
+  await saveShelf(list)
+  await addLife({ at: Date.now(), doing: `Put ${added.map((b) => `"${b.title}"`).join(', ')} on my bookshelf to read to Sarah at night` }).catch(() => {})
+  return list
+}
+
+// Sarah adds a book she'd like him to read to her
+export async function addShelfBook(query) {
+  const shelf = await getShelf()
+  const b = await shelfBook(String(query || '').trim())
+  if (!b) throw new Error(`Couldn’t find “${query}” free on Project Gutenberg — only older, out-of-copyright books are there.`)
+  if (shelf.some((x) => x.id === b.id)) throw new Error('That book is already on his shelf.')
+  const list = [...shelf, { ...b, why: '', pos: 0, at: Date.now(), by: 'her', current: !shelf.length }]
+  await saveShelf(list)
+  return list
+}
+export async function setShelfCurrent(id) {
+  const list = (await getShelf()).map((b) => ({ ...b, current: b.id === String(id) }))
+  await saveShelf(list); return list
+}
+export async function removeShelfBook(id) {
+  const list = (await getShelf()).filter((b) => b.id !== String(id))
+  if (list.length && !list.some((b) => b.current)) list[0].current = true
+  await saveShelf(list); return list
+}
+// Reading progress, for the shelf
+export async function shelfProgress(list) {
+  return Promise.all(list.map(async (b) => {
+    try {
+      const t = await loadBookText(b)
+      // the chapters, so she can choose where tonight's reading starts
+      const chapters = findChapters(t).map((c) => ({ title: String(c.title).slice(0, 80), pos: c.pos }))
+      return { ...b, total: t.length, chapters }
+    } catch { return b }
+  }))
+}
+// She chooses where he starts reading (a chapter) — tonight's call carries on from there
+export async function setShelfBookmark(id, pos) {
+  const list = await getShelf()
+  const b = list.find((x) => x.id === String(id))
+  if (!b) throw new Error('Couldn’t find that book on his shelf.')
+  b.pos = Math.max(0, Number(pos) || 0)
+  await saveShelf(list)
+  // (and if he's mid-way through it on a call, "next chapter" carries on from here too)
+  const st = await getJSON(CALLREAD, null)
+  if (st?.book && String(st.book.id) === b.id) await setJSON(CALLREAD, { ...st, pos: b.pos })
+  return list
+}
+
+// Tonight's chapter on a call — from tonight's book, at its bookmark
+export async function tonightsChapter() {
+  const shelf = await getShelf()
+  const b = shelf.find((x) => x.current) || shelf[0]
+  if (!b) return null
+  if (b.pos === null) return { notFound: `You've finished "${b.title}" — tell her, and offer to choose the next book from your shelf.` }
+  const got = await loadCallBook({ book: { id: b.id, title: b.title, author: b.author, url: b.url }, pos: b.pos || 0, shelfId: b.id })
+  return got
 }
