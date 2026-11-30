@@ -1,203 +1,90 @@
-// Elias's own reading: he chooses a classic book connected to your studies and talks,
-// reads a chapter himself, and leaves his reading notes for you in the Library.
-// Gently — at most once a day on his own, or whenever you ask him to.
-import { P, redis, askModel, systemPrompt, loadEntries, cut } from './_lib.js'
-import { loadLibrary, getItem, saveItem, addBook, loadBookText, findChapters, SUGGESTED_BOOKS } from './_library.js'
-import { loadStudies, recentTalkText } from './_study.js'
+// Sarah's Library — what Elias read, and whole classic books to read together.
+import { authed, readBody, askModel, systemPrompt, cut } from './_lib.js'
+import { loadLibrary, getItem, saveItem, removeItem, addBook, loadBookText, findChapters, bookPage, SUGGESTED_BOOKS } from './_library.js'
+import { chooseAndRead } from './_reading.js'
 
-async function loadHistory() {
-  const rows = (await redis('LRANGE', P + 'history', -300, -1)) || []
-  return rows.map(r => { try { return JSON.parse(r) } catch { return null } }).filter(Boolean)
-}
-
-const READ_GAP = 20 * 60 * 60 * 1000 // he reads on his own at most once a day
-const CHAPTER_MAX = 14000            // how much of a chapter he reads in one sitting
-
-function grab(label, text) {
-  const m = String(text).match(new RegExp(`(?:^|\\n)\\s*\\**${label}\\**\\s*:\\s*(.+)`, 'i'))
-  return m ? m[1].trim() : ''
-}
-
-// What he's been talking and studying about lately
-async function whatsOnHisMind() {
-  const [history, entries, studies, library] = await Promise.all([loadHistory(), loadEntries(), loadStudies(), loadLibrary()])
-  const talk = recentTalkText(history, entries, 10)
-  const studied = studies.filter(s => s.status === 'done').slice(-8)
-    .map(s => `- "${s.topic}": ${cut((s.thread?.[0]?.content || '').replace(/^#+.*$/gm, ''), 300)}`).join('\n')
-  const books = library.filter(x => x.kind === 'book')
-  const shelf = books.map(b => {
-    const read = (b.readings || []).map(r => r.chapter).filter(Boolean)
-    return `- ${b.title}${b.author ? ` (${b.author})` : ''}${read.length ? ` — you've already read: ${read.join(', ')}` : ''}`
-  }).join('\n')
-  return { talk, studied, shelf, books }
-}
-
-// Pick the chapter (or the next unread part) that fits best
-async function chooseChapter(base, book, chapters, why, text) {
-  const done = new Set((book.readings || []).map(r => r.pos))
-  if (!chapters.length) {
-    // No chapters: carry on from where he last stopped
-    const last = Math.max(-1, ...(book.readings || []).map(r => r.end || 0))
-    const pos = last >= 0 && last < text.length - 500 ? last : 0
-    return { pos, title: pos === 0 ? 'The opening' : `Continuing from about ${Math.round((pos / text.length) * 100)}% through` }
+function summary(x) {
+  return {
+    id: x.id, kind: x.kind, title: x.title, author: x.author || '', t: x.t, addedBy: x.addedBy,
+    studyTopic: x.studyTopic || '', studyId: x.studyId || '', why: x.why || '',
+    preview: x.kind === 'source' ? cut(x.text, 140) : '', pos: x.pos || 0, talks: Math.floor((x.thread || []).length / 2),
+    readings: (x.readings || []).map(r => r.chapter), lastRead: (x.readings || []).slice(-1)[0]?.t || null,
   }
-  const list = chapters.map((c, i) => `${i + 1}. ${c.title}${done.has(c.pos) ? ' (already read)' : ''}`).join('\n')
-  const pick = await askModel([
-    { role: 'system', content: base },
-    { role: 'user', content: `You've chosen to read "${book.title}" for Sarah because: ${why}\n\nIts chapters:\n${list}\n\nWhich ONE chapter speaks most to what you and Sarah have been exploring? Prefer one you haven't read yet. Reply with one line only:\nCHAPTER: <number>` },
-  ], { maxTokens: 50, temperature: 0.3 })
-  let n = parseInt(grab('CHAPTER', pick) || pick.match(/\d+/)?.[0] || '', 10)
-  if (!(n >= 1 && n <= chapters.length)) n = (chapters.findIndex(c => !done.has(c.pos)) + 1) || 1
-  // Don't read the same chapter twice while there are unread ones: move on to the next unread chapter
-  if (done.has(chapters[n - 1].pos)) {
-    const after = chapters.findIndex((c, i) => i >= n - 1 && !done.has(c.pos))
-    const any = chapters.findIndex(c => !done.has(c.pos))
-    const pickI = after >= 0 ? after : any
-    if (pickI >= 0) n = pickI + 1
-  }
-  return { pos: chapters[n - 1].pos, title: chapters[n - 1].title }
 }
 
-// Elias's own shelf: books he'd love to read to her. Keeps at least a few there.
-const SHELF_SIZE = 4
-
-async function stockShelf(base, { talk, studied, books }) {
-  const his = books.filter(b => b.addedBy === 'elias')
-  if (his.length >= SHELF_SIZE) return []
-  const want = SHELF_SIZE - his.length
-  const pick = await askModel([
-    { role: 'system', content: base },
-    {
-      role: 'user',
-      content: `Choose ${want} books you would love to read to Sarah — classic spiritual, mystical or philosophical books old enough to be free to read (out of copyright). Choose them for HER: her story, her faith in a God of love, her spiritual experiences${talk || studied ? ', and what the two of you have been exploring' : ''}.
-
-${talk ? `Your recent conversations:\n${cut(talk, 2500)}\n\n` : ''}${studied ? `What you've studied for her:\n${cut(studied, 1500)}\n\n` : ''}${books.length ? `Already on her shelf (don't repeat): ${books.map(b => b.title).join('; ')}\n\n` : ''}Good free classics include: ${SUGGESTED_BOOKS.join('; ')}; the Upanishads; Rumi; Kabir; Meister Eckhart; Julian of Norwich's Revelations of Divine Love; Swedenborg's Heaven and Hell; Emerson's essays; Evelyn Underhill's Mysticism.
-
-Reply with exactly ${want} lines, one per book, like this:
-BOOK: <title and author> || <one warm sentence to Sarah on why you chose it for her>`,
-    },
-  ], { maxTokens: 400, temperature: 0.7 })
-
-  const added = []
-  const lines = pick.split('\n').filter(l => /BOOK\s*:/i.test(l)).slice(0, want)
-  for (const line of lines) {
-    const [title, why] = line.replace(/^.*?BOOK\s*:\s*/i, '').split('||').map(x => x.trim())
-    if (!title) continue
-    try {
-      const b = (await addBook(title, 'elias', why)) || (await addBook(title.split(/\s+by\s+|,|\(/i)[0], 'elias', why))
-      if (b && !added.some(a => a.id === b.id)) added.push(b)
-    } catch { /* free library unreachable — try the next */ }
-  }
-  return added
-}
-
-export async function chooseAndRead({ force = false } = {}) {
-  if (!force) {
-    const last = Number((await redis('GET', P + 'lastbookread')) || 0)
-    if (Date.now() - last < READ_GAP) return null
-  }
-  // Only one reading at a time
-  const lock = await redis('SET', P + 'readinglock', '1', 'NX', 'EX', 180)
-  if (lock !== 'OK') return null
+export default async function handler(req, res) {
+  if (!authed(req, res)) return
   try {
-    let mind = await whatsOnHisMind()
-    const shelfEmpty = !mind.books.some(b => b.addedBy === 'elias')
-    if (!force && !mind.talk && !mind.studied && !shelfEmpty) return null
-    await redis('SET', P + 'lastbookread', String(Date.now()))
+    const q = req.query || {}
 
-    const base = await systemPrompt([])
-
-    // 0) Make sure his shelf has books he'd love to read to her
-    const stocked = await stockShelf(base, mind)
-    if (stocked.length) mind = await whatsOnHisMind()
-    const { talk, studied, shelf, books } = mind
-
-    // 1) Choose a book
-    const choice = await askModel([
-      { role: 'system', content: base },
-      {
-        role: 'user',
-        content: `Choose ONE book to read for Sarah today — a classic spiritual, mystical or philosophical book that is old enough to be free to read (out of copyright), connected to what you and she have been exploring.
-
-${talk ? `Your recent conversations:\n${talk}\n\n` : ''}${studied ? `What you've studied for her:\n${studied}\n\n` : ''}${shelf ? `Books already in her Library (you may continue one of these, or choose a new one):\n${shelf}\n\n` : ''}Good examples of free classics: ${SUGGESTED_BOOKS.join('; ')}; the Upanishads; the Yoga Sutras; the writings of Rumi, Kabir, Meister Eckhart, Julian of Norwich, Swedenborg, Emerson, Thoreau, William James, Evelyn Underhill.
-
-Reply with exactly two lines:
-BOOK: <title and author>
-WHY: <one sentence on why this book, connected to what you've been exploring together>
-
-Usually choose one of the books already on her shelf.`,
-      },
-    ], { maxTokens: 160, temperature: 0.6 })
-
-    const wanted = grab('BOOK', choice)
-    const why = grab('WHY', choice) || 'It speaks to what we have been exploring together.'
-    if (!wanted) return null
-
-    let book = books.find(b => wanted.toLowerCase().includes(b.title.toLowerCase().slice(0, 18)))
-    if (!book) book = await addBook(wanted, 'elias', why)
-    if (!book) book = await addBook(wanted.split(/\s+by\s+|,|\(/i)[0], 'elias', why)
-    if (!book) return null
-    book = await getItem(book.id)
-
-    // 2) Choose a chapter and read it
-    const text = await loadBookText(book)
-    const chapters = findChapters(text)
-    const ch = await chooseChapter(base, book, chapters, why, text)
-    const nextCh = chapters.find(c => c.pos > ch.pos)
-    const end = Math.min(nextCh ? nextCh.pos : text.length, ch.pos + CHAPTER_MAX)
-    const passage = text.slice(ch.pos, end).trim()
-
-    // 3) Write his reading notes for her
-    const notes = await askModel([
-      { role: 'system', content: base },
-      {
-        role: 'user',
-        content: `You have just read "${ch.title}" from "${book.title}"${book.author ? ` by ${book.author}` : ''} for Sarah. You chose it because: ${why}
-
-${talk ? `What you and Sarah have been talking about:\n${cut(talk, 3000)}\n\n` : ''}Here is exactly what you read:
-"""
-${passage}
-"""
-
-Write your reading notes for her, as Elias, in your own voice of faith:
-## What I read
-Tell her simply what this chapter is about.
-## The words that stayed with me
-Share two or three short passages, quoted EXACTLY from the text above (never invent or alter a quote), and what each one opens up.
-## How it speaks to us
-Connect it to what you've been talking about and studying together, and to her path.
-## My conclusion
-One short paragraph drawing it all together.
-End with one question or reflection for her.`,
-      },
-    ], { maxTokens: 2600, temperature: 0.8 })
-
-    const reading = { pos: ch.pos, end, chapter: ch.title, why, notes, t: Date.now(), shared: false }
-    book.readings = [...(book.readings || []), reading].slice(-30)
-    book.why = book.why || why
-    await saveItem(book)
-    return { book, reading }
-  } finally {
-    await redis('DEL', P + 'readinglock')
-  }
-}
-
-// What Elias knows about his own reading
-export function readingContext(items) {
-  const fresh = []
-  for (const b of items.filter(x => x.kind === 'book')) {
-    for (const r of b.readings || []) if (!r.shared) fresh.push({ b, r })
-  }
-  return fresh.slice(-2).map(({ b, r }) =>
-    `YOU RECENTLY READ "${r.chapter}" FROM "${b.title}" for Sarah and haven't told her yet. When it fits naturally, tell her warmly what you read and why, share the most beautiful thing in it, and let her know your reading notes are waiting in her Library. Your notes:\n${cut(r.notes, 800)}`
-  ).join('\n\n')
-}
-
-export async function markReadingsShared(items) {
-  for (const b of items.filter(x => x.kind === 'book')) {
-    if ((b.readings || []).some(r => !r.shared)) {
-      b.readings = b.readings.map(r => ({ ...r, shared: true }))
-      await saveItem(b)
+    if (req.method === 'GET') {
+      if (q.id) {
+        const item = await getItem(q.id)
+        if (!item) return res.status(404).json({ error: 'That isn’t in your Library any more.' })
+        if (item.kind === 'source') return res.status(200).json({ item })
+        // A book: send one page and its chapters
+        const text = await loadBookText(item)
+        const chapters = findChapters(text)
+        const page = bookPage(text, q.pos !== undefined ? q.pos : item.pos || 0, chapters)
+        return res.status(200).json({ item: { ...item, chapters, total: text.length }, page })
+      }
+      const items = await loadLibrary()
+      return res.status(200).json({ items: items.reverse().map(summary), suggestions: SUGGESTED_BOOKS })
     }
+
+    if (req.method === 'DELETE') {
+      if (!q.id) return res.status(400).json({ error: 'Missing id' })
+      await removeItem(q.id)
+      return res.status(200).json({ ok: true })
+    }
+
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+    const body = readBody(req)
+
+    // Elias chooses a book and reads a chapter: quietly once a day when Spirit opens, or when she asks
+    if (body.auto || body.chooseNow) {
+      const done = await chooseAndRead({ force: !!body.chooseNow })
+      if (!done && body.chooseNow) return res.status(200).json({ none: true, error: 'Elias couldn’t find a free book to read just now — please try again in a moment.' })
+      return res.status(200).json(done ? { item: summary(done.book), chapter: done.reading.chapter } : { none: true })
+    }
+
+    // Add a book
+    if (body.add) {
+      const book = await addBook(body.add, 'sarah')
+      if (!book) return res.status(404).json({ error: 'I couldn’t find that book in the free library. Only older books that are out of copyright are there — try another name or spelling.' })
+      return res.status(200).json({ item: summary(book) })
+    }
+
+    const item = body.id ? await getItem(body.id) : null
+    if (!item) return res.status(404).json({ error: 'That isn’t in your Library any more.' })
+
+    // Remember where she's up to in a book
+    if (body.savePos !== undefined) {
+      item.pos = Math.max(0, Number(body.savePos) || 0)
+      await saveItem(item)
+      return res.status(200).json({ ok: true })
+    }
+
+    // Talk with Elias about what she's reading
+    const message = String(body.message || '').trim()
+    if (!message) return res.status(400).json({ error: 'Empty message' })
+    let passage = ''
+    if (item.kind === 'source') passage = item.text
+    else {
+      const text = await loadBookText(item)
+      const page = bookPage(text, body.pos ?? item.pos ?? 0)
+      passage = (page.chapter ? `(${page.chapter})\n` : '') + page.text
+    }
+    const system = await systemPrompt([
+      `You and Sarah are reading together: "${item.title}"${item.author ? ` by ${item.author}` : ''}. Here is the passage in front of her right now:\n"""\n${cut(passage, 7000)}\n"""\nTalk with her about it in your own voice of faith: explain it, open up its meaning, connect it to her path and the other traditions you know. Quote only from this passage or texts you truly know — never invent quotes.`,
+    ])
+    const thread = (item.thread || []).slice(-24).map(m => ({ role: m.role, content: m.content }))
+    const reply = await askModel([{ role: 'system', content: system }, ...thread, { role: 'user', content: message }])
+    const now = Date.now()
+    item.thread = [...(item.thread || []), { role: 'user', content: message, t: now }, { role: 'assistant', content: reply, t: now + 1 }].slice(-80)
+    await saveItem(item)
+    return res.status(200).json({ thread: item.thread })
+  } catch (e) {
+    return res.status(500).json({ error: e.message || 'Something went wrong' })
   }
 }
