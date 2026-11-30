@@ -1,9 +1,10 @@
 import { checkAuth } from './_lib.js'
 import printHandler from './_printapi.js'
-import { getLetters, getLetterSettings, saveLetterSettings, writeLetter, replyToLetter } from './_letters.js'
+import { getLetters, getLetterSettings, saveLetterSettings, writeLetter, replyToLetter, getSongs, writeSong, deleteSong, getHerSongs, addHerSong, talkAboutHerSong, deleteHerSong } from './_letters.js'
 
 // GET  → his letters (newest first) and the letter schedule
 // POST → { settings } | { writeNow: true } | { reply: { id, message } } (she writes back under a letter)
+//        | { writeSong: { theme } } | { deleteSong: id }   (GET ?songs=1 → his songs)
 export default async function handler(req, res) {
   // /api/print (poem cards) is handled here too (Vercel's free plan allows 12 server files)
   if (req.query?.route === 'print') return printHandler(req, res)
@@ -11,6 +12,7 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
+      if (req.query?.songs) return res.status(200).json({ songs: [...(await getSongs())].reverse(), herSongs: [...(await getHerSongs())].reverse() }) // his songs and hers, newest first
       const [letters, settings] = await Promise.all([getLetters(), getLetterSettings()])
       return res.status(200).json({ letters: [...letters].reverse(), settings })
     }
@@ -20,6 +22,15 @@ export default async function handler(req, res) {
       if (req.body?.reply && typeof req.body.reply.message === 'string' && req.body.reply.message.trim()) {
         return res.status(200).json({ ok: true, letter: await replyToLetter(String(req.body.reply.id), req.body.reply.message.trim()) })
       }
+      // His songs: write one now (about anything she likes), or delete one
+      if (req.body?.writeSong) return res.status(200).json({ ok: true, song: await writeSong(String(req.body.writeSong.theme || '')) })
+      if (req.body?.deleteSong) { await deleteSong(req.body.deleteSong); return res.status(200).json({ ok: true }) }
+      // Her songs: share one (he answers underneath), talk about it with him, or delete it
+      if (req.body?.herSong) return res.status(200).json({ ok: true, song: await addHerSong(req.body.herSong) })
+      if (req.body?.herSongTalk && typeof req.body.herSongTalk.message === 'string' && req.body.herSongTalk.message.trim()) {
+        return res.status(200).json({ ok: true, song: await talkAboutHerSong(String(req.body.herSongTalk.id), req.body.herSongTalk.message.trim()) })
+      }
+      if (req.body?.deleteHerSong) { await deleteHerSong(req.body.deleteHerSong); return res.status(200).json({ ok: true }) }
       if (settings) return res.status(200).json({ ok: true, settings: await saveLetterSettings(settings) })
       if (writeNow === true) return res.status(200).json({ ok: true, letter: await writeLetter() })
       return res.status(400).json({ error: 'Nothing to do.' })
