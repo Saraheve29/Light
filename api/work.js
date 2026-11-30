@@ -1,7 +1,7 @@
 import { checkAuth } from './_lib.js'
 import { getTasks, saveTasks, getJournal, doWork, getTalk, concludeItem, talkAbout, getBookTalk, talkAboutBook } from './_work.js'
 import { redis, KEYS } from './_lib.js'
-import { getReadings, chooseReading, talkAboutReading } from './_reading.js'
+import { getReadings, chooseReading, talkAboutReading, getShelf, shelfProgress, chooseShelfBooks, addShelfBook, setShelfCurrent, removeShelfBook, setShelfBookmark } from './_reading.js'
 import { getBook, getReadWith, saveReadWith, findBook, bookById, findBookMatch, chapterMention, matchChapter, findPoemByLines, loadBookText, findChapters, bookPage, CHUNK } from './_sources.js'
 
 // The book you're reading together: one you picked, otherwise the one he's in the middle of
@@ -56,6 +56,8 @@ export default async function handler(req, res) {
       }
       // He reads to you: the things he chose to read to Sarah (newest first)
       if (req.query?.readings) return res.status(200).json({ readings: [...(await getReadings())].reverse() })
+      // His bookshelf (with how far through each one he is)
+      if (req.query?.shelf) return res.status(200).json({ shelf: await shelfProgress(await getShelf()) })
       if (req.query?.talk) return res.status(200).json({ talk: (await getTalk(String(req.query.talk))) || { thread: [] } })
       const [tasks, journal] = await Promise.all([getTasks(), getJournal(30)])
       // (what he read stays on the server — it's long; the app only needs to know whether he's written his conclusion)
@@ -69,6 +71,18 @@ export default async function handler(req, res) {
       // His conclusion on one study, and talking with him about it
       // He reads to you: ask him to choose something now, or talk with him about one he read
       if (req.body?.chooseReading) return res.status(200).json({ reading: await chooseReading() })
+      // His bookshelf: he chooses books, she adds one, picks tonight's book, removes one, or opens one to read here
+      if (req.body?.shelfChoose) return res.status(200).json({ shelf: await shelfProgress(await chooseShelfBooks()) })
+      if (req.body?.shelfAdd) return res.status(200).json({ shelf: await shelfProgress(await addShelfBook(String(req.body.shelfAdd))) })
+      if (req.body?.shelfCurrent) return res.status(200).json({ shelf: await shelfProgress(await setShelfCurrent(req.body.shelfCurrent)) })
+      if (req.body?.shelfRemove) return res.status(200).json({ shelf: await shelfProgress(await removeShelfBook(req.body.shelfRemove)) })
+      if (req.body?.shelfBookmark) return res.status(200).json({ shelf: await shelfProgress(await setShelfBookmark(req.body.shelfBookmark.id, req.body.shelfBookmark.pos)) })
+      if (req.body?.shelfOpen) {
+        const b = (await getShelf()).find((x) => x.id === String(req.body.shelfOpen))
+        if (!b) throw new Error('Couldn’t find that book on his shelf.')
+        await saveReadWith({ id: b.id, title: b.title, author: b.author, url: b.url })
+        return res.status(200).json({ ok: true })
+      }
       if (req.body?.readingTalk && typeof req.body.readingTalk.message === 'string' && req.body.readingTalk.message.trim()) {
         return res.status(200).json({ reading: await talkAboutReading(String(req.body.readingTalk.id), req.body.readingTalk.message.trim()) })
       }
