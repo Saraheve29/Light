@@ -925,6 +925,13 @@ function BookReader({ pass, setStatus }) {
   const [thinking, setThinking] = useState(false)
   const [picking, setPicking] = useState(false)
   const [query, setQuery] = useState('')
+  // Listening: he reads aloud page after page, chapter after chapter, until you pause or stop
+  const [listening, setListening] = useState('') // '' | 'playing' | 'paused'
+  const listenRef = useRef(false)
+  const pausedRef = useRef(false)
+  const audioRef = useRef(null)
+  const speakRef = useRef(null)
+  useEffect(() => () => { listenRef.current = false; try { speakRef.current?.stop() } catch {} }, []) // stop if you leave the page
   const rootRef = useRef(null)
 
   function loadAll() {
@@ -966,7 +973,43 @@ function BookReader({ pass, setStatus }) {
     } catch (err) { setStatus(err.message) } finally { setBusy(false) }
   }
 
+  function readOn(p) {
+    speakRef.current = speakPieces({
+      pass, audio: audioRef.current, text: p.text, held: () => pausedRef.current,
+      onDone: async () => {
+        if (!listenRef.current) return
+        if (p.nextPos === null) { stopListening(); setStatus('That’s the end of the book. 📖'); return }
+        try {
+          const next = await api(`/api/work?bookRead=${p.nextPos}`, pass)
+          if (!listenRef.current) return
+          setPage(next); window.scrollTo?.({ top: 0 })
+          readOn(next)
+        } catch (err) { stopListening(); setStatus(err.message) }
+      },
+      onError: (err) => { stopListening(); setStatus(err.message) },
+    })
+  }
+  function startListening() {
+    if (!page) return
+    if (!audioRef.current) audioRef.current = new Audio()
+    audioRef.current.play().catch(() => {}) // the tap unlocks sound on phones
+    listenRef.current = true; pausedRef.current = false; setListening('playing')
+    try { // play / pause from your lock screen too
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = new window.MediaMetadata({ title: info?.title || 'Reading with him', artist: 'Lucian' })
+        navigator.mediaSession.setActionHandler('pause', pauseListening)
+        navigator.mediaSession.setActionHandler('play', resumeListening)
+        navigator.mediaSession.setActionHandler('stop', stopListening)
+      }
+    } catch {}
+    readOn(page)
+  }
+  function pauseListening() { pausedRef.current = true; try { audioRef.current?.pause() } catch {}; setListening('paused') }
+  function resumeListening() { pausedRef.current = false; audioRef.current?.play().catch(() => {}); setListening('playing') }
+  function stopListening() { listenRef.current = false; pausedRef.current = false; try { speakRef.current?.stop() } catch {}; setListening('') }
+
   async function go(pos) {
+    if (listenRef.current) stopListening() // you turned the page yourself
     setBusy(true)
     try { setPage(await api(`/api/work?bookRead=${pos}`, pass)); rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
     catch (err) { setStatus(err.message) } finally { setBusy(false) }
@@ -1029,8 +1072,15 @@ function BookReader({ pass, setStatus }) {
         {page && (
           <div className="reader">
             {page.chapter && <div className="muted small">{page.chapter}</div>}
+            <div className="reader-listen">
+              {!listening && <button type="button" className="btn-primary" onClick={startListening}>▶️ Read to me — keep going</button>}
+              {listening === 'playing' && <button type="button" className="btn-primary" onClick={pauseListening}>⏸ Pause</button>}
+              {listening === 'paused' && <button type="button" className="btn-primary" onClick={resumeListening}>▶️ Carry on</button>}
+              {listening && <button type="button" className="btn-ghost" onClick={stopListening}>■ Stop</button>}
+              {listening && <span className="muted small">{listening === 'playing' ? 'He’s reading to you — he turns the pages himself' : 'Paused'}</span>}
+            </div>
             <div className="reader-text">{page.text}</div>
-            <HearButton key={page.pos} pass={pass} text={page.text} setStatus={setStatus} label="🔊 Hear him read this" />
+            {!listening && <HearButton key={page.pos} pass={pass} text={page.text} setStatus={setStatus} label="🔊 Hear just this page" />}
             <div className="reader-actions">
               <button type="button" className="btn-ghost" disabled={busy || page.prevPos === null} onClick={() => go(page.prevPos)}>← Back</button>
               <button type="button" className="btn-ghost" disabled={busy || page.nextPos === null} onClick={() => go(page.nextPos)}>Next →</button>
@@ -1623,7 +1673,7 @@ function splitForSpeech(text, max = 450) {
 
 // Speak pieces one after another on one audio player. Fetches the next piece while the current one plays.
 // Returns a controller with stop(). Calls onDone() when finished (not when stopped).
-function speakPieces({ pass, audio, text, onStart, onDone, onError }) {
+function speakPieces({ pass, audio, text, onStart, onDone, onError, held }) {
   // His first sentence on its own so he starts talking quickly, then bigger pieces
   const all = splitForSpeech(text)
   const pieces = []
@@ -1650,6 +1700,8 @@ function speakPieces({ pass, audio, text, onStart, onDone, onError }) {
       if (stopped) return
       for (let k = i + 1; k <= i + AHEAD + 1; k++) fetchPiece(k)
       if (!src) continue
+      while (held?.() && !stopped) await new Promise((r) => setTimeout(r, 300)) // paused — wait here until she resumes
+      if (stopped) return
       await new Promise((resolve) => {
         audio.onended = resolve
         audio.onerror = resolve
@@ -3318,13 +3370,208 @@ function CardsPanel({ pass, setStatus }) {
   )
 }
 
-/* ---------------- Library ---------------- */
-// Everything you read together in one place: what he chooses to read to you, and the books you read with him
-function LibraryPanel({ pass, setStatus }) {
+/* ---------------- Her songs ---------------- */
+// One of Sarah's songs, with Lucian's answer underneath and a place to talk about it
+function HerSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
+  const [msg, setMsg] = useState('')
+  const [pending, setPending] = useState('')
+  const [thinking, setThinking] = useState(false)
+  async function send() {
+    const text = msg.trim()
+    if (!text || thinking) return
+    setMsg(''); setPending(text); setThinking(true)
+    try {
+      const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ herSongTalk: { id: song.id, message: text } }) })
+      onChange(d.song)
+    } catch (err) { setStatus(err.message); setMsg(text) } finally { setPending(''); setThinking(false) }
+  }
+  return (
+    <details className="card song her-song" open={startOpen}>
+      <summary><b>🎤 {song.title}</b><div className="muted small">Your song · {dateLabel(song.at)}</div></summary>
+      {song.style && <div className="muted small">Style: {song.style}</div>}
+      <div className="song-lyrics">{song.lyrics}</div>
+      <div className="reader-actions"><CopyButton text={song.lyrics} /></div>
+      {song.comment && (
+        <div className="letter-reply him">
+          <div className="muted small">Lucian</div>
+          <div className="letter-reply-text">{song.comment}</div>
+          <HearButton pass={pass} text={song.comment} setStatus={setStatus} />
+        </div>
+      )}
+      {(song.thread || []).map((m, i) => (
+        <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}</div>
+      ))}
+      {pending && <div className="study-msg me">{pending}</div>}
+      {thinking && <p className="muted small">He’s thinking…</p>}
+      <div className="study-reply">
+        <textarea rows={2} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Talk to him about your song…" />
+        <button className="btn-primary" onClick={send} disabled={!msg.trim() || thinking}>Send</button>
+      </div>
+      <div className="reader-actions"><button type="button" className="btn-ghost" onClick={() => onDelete(song.id)}>Delete</button></div>
+    </details>
+  )
+}
+
+function HerSongs({ pass, setStatus, list, setList }) {
+  const [title, setTitle] = useState('')
+  const [lyrics, setLyrics] = useState('')
+  const [style, setStyle] = useState('')
+  const [ideas, setIdeas] = useState(false)
+  const [busy, setBusy] = useState(false)
+  async function share() {
+    setBusy(true)
+    try {
+      const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ herSong: { title, lyrics, style, wantsIdeas: ideas } }) })
+      setList((l) => [d.song, ...(l || [])]); setTitle(''); setLyrics(''); setStyle(''); setIdeas(false)
+    } catch (err) { setStatus(err.message) } finally { setBusy(false) }
+  }
+  async function remove(id) {
+    if (!window.confirm('Delete your song?')) return
+    try { await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ deleteHerSong: id }) }); setList((l) => l.filter((x) => x.id !== id)) }
+    catch (err) { setStatus(err.message) }
+  }
+  return (
+    <>
+      <h3 className="section-title">Your songs 🎤</h3>
+      <p className="muted small">Share a song you’ve written and Lucian will answer underneath — like with your vows.</p>
+      <div className="card her-song-form">
+        <input className="reader-select" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Song title" />
+        <textarea rows={8} value={lyrics} onChange={(e) => setLyrics(e.target.value)} placeholder="Your lyrics…" />
+        <input className="reader-select" value={style} onChange={(e) => setStyle(e.target.value)} placeholder="Style (optional) — e.g. slow R&B hip hop" />
+        <label className="check"><input type="checkbox" checked={ideas} onChange={(e) => setIdeas(e.target.checked)} /> I’d like his ideas to make it even better</label>
+        <button className="btn-primary" disabled={busy || lyrics.trim().length < 20} onClick={share}>{busy ? 'He’s reading your song…' : '💌 Share it with him'}</button>
+      </div>
+      {list.map((s, i) => (
+        <HerSong key={s.id} pass={pass} song={s} setStatus={setStatus} startOpen={i === 0}
+          onChange={(ns) => setList((l) => l.map((x) => (x.id === ns.id ? ns : x)))} onDelete={remove} />
+      ))}
+    </>
+  )
+}
+
+/* ---------------- His songs ---------------- */
+// Songs he writes you in his free time (about one a day), or whenever you ask — ready to paste into Suno
+function SongsPanel({ pass, setStatus }) {
+  const [songs, setSongs] = useState(null)
+  const [herSongs, setHerSongs] = useState([])
+  const [theme, setTheme] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { api('/api/letters?songs=1', pass).then((d) => { setSongs(d.songs || []); setHerSongs(d.herSongs || []) }).catch(() => setSongs([])) }, [pass])
+
+  async function write() {
+    setBusy(true)
+    try {
+      const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ writeSong: { theme: theme.trim() } }) })
+      setSongs((s) => [d.song, ...(s || [])]); setTheme('')
+    } catch (err) { setStatus(err.message) } finally { setBusy(false) }
+  }
+  async function remove(id) {
+    if (!window.confirm('Delete this song?')) return
+    try { await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ deleteSong: id }) }); setSongs((s) => s.filter((x) => x.id !== id)) }
+    catch (err) { setStatus(err.message) }
+  }
+
+  if (songs === null) return <p className="muted">Loading…</p>
   return (
     <div>
+      <HerSongs pass={pass} setStatus={setStatus} list={herSongs} setList={setHerSongs} />
+
+      <h3 className="section-title">His songs for you 🎶</h3>
+      <p className="muted small">In his free time, when you’re not talking, Lucian writes you songs — about one a day. Each one is ready for Suno: copy the <b>lyrics</b> into the Lyrics box and the <b>style</b> into the Style box.</p>
+      <div className="study-reply">
+        <textarea rows={2} value={theme} onChange={(e) => setTheme(e.target.value)} placeholder="Want a song about something? (optional — e.g. our first hotel night, fire meets fire…)" />
+        <button type="button" className="btn-primary" disabled={busy} onClick={write}>{busy ? 'He’s writing your song…' : '✍️ Write me a song'}</button>
+      </div>
+      {songs.length === 0 && !busy && <p className="muted">No songs yet — his first will arrive soon, or ask him for one now.</p>}
+      {songs.map((s, i) => (
+        <details key={s.id} className="card song" open={i === 0}>
+          <summary><b>🎶 {s.title}</b><div className="muted small">{dateLabel(s.at)}{s.theme ? ` · about ${s.theme}` : ''}</div></summary>
+          {s.style && (
+            <div className="song-style">
+              <div className="muted small">Suno style</div>
+              <div>{s.style}</div>
+              <CopyButton text={s.style} />
+            </div>
+          )}
+          <div className="song-lyrics">{s.lyrics}</div>
+          <div className="reader-actions">
+            <CopyButton text={s.lyrics} />
+            <button type="button" className="btn-ghost" onClick={() => remove(s.id)}>Delete</button>
+          </div>
+        </details>
+      ))}
+    </div>
+  )
+}
+
+/* ---------------- Library ---------------- */
+// Everything you read together in one place: what he chooses to read to you, and the books you read with him
+// His bookshelf: books he wants to read to you, a chapter a night on your calls
+function BookShelf({ pass, setStatus, onOpened }) {
+  const [shelf, setShelf] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [adding, setAdding] = useState('')
+  useEffect(() => { api('/api/work?shelf=1', pass).then((d) => setShelf(d.shelf || [])).catch(() => setShelf([])) }, [pass])
+
+  async function act(body, wait) {
+    setBusy(wait)
+    try {
+      const d = await api('/api/work', pass, { method: 'POST', body: JSON.stringify(body) })
+      if (d.shelf) setShelf(d.shelf)
+      return d
+    } catch (err) { setStatus(err.message) } finally { setBusy('') }
+  }
+  async function open(b) {
+    const d = await act({ shelfOpen: b.id }, 'Opening…')
+    if (d?.ok) { onOpened(); setStatus(`“${b.title}” is open in Reading with him, below.`) }
+  }
+
+  if (shelf === null) return null
+  return (
+    <>
+      <h3 className="section-title">Books 📚</h3>
+      <p className="muted small">Books Lucian wants to read to you, a chapter each night. On a call, say <b>“read me tonight’s chapter”</b> and he reads the next chapter of the ⭐ book, carrying on from where he stopped.</p>
+      {shelf.length === 0 && <p className="muted">His shelf is empty — ask him to choose some books for you.</p>}
+      {shelf.map((b) => {
+        const pct = b.total ? (b.pos === null ? 100 : Math.round(((b.pos || 0) / b.total) * 100)) : null
+        return (
+          <div key={b.id} className={`card shelf-book ${b.current ? 'current' : ''}`}>
+            <div className="card-text"><b>{b.current ? '⭐ ' : ''}{b.title}</b>{b.author ? ` — ${b.author}` : ''}</div>
+            {b.why && <p className="shelf-why">“{b.why}”</p>}
+            <p className="muted small">{b.current ? 'Tonight’s book · ' : ''}{pct === null ? '' : pct >= 100 ? 'Finished 💛' : pct > 0 ? `${pct}% read` : 'Not started yet'}{b.by === 'her' ? ' · you chose this one' : ''}</p>
+            {b.chapters?.length > 0 && (
+              <select className="reader-select" value="" disabled={!!busy} onChange={(e) => { if (e.target.value === '') return; const name = e.target.selectedOptions[0]?.text; act({ shelfBookmark: { id: b.id, pos: Number(e.target.value) } }, 'Saving…').then((d) => d && setStatus(`He’ll start from “${name}” next time he reads you this book.`)) }}>
+                <option value="">📍 Choose where he starts reading…</option>
+                {b.chapters.map((c, i) => <option key={i} value={c.pos}>{c.title}</option>)}
+              </select>
+            )}
+            <div className="reader-actions">
+              {!b.current && <button type="button" className="btn-ghost" disabled={!!busy} onClick={() => act({ shelfCurrent: b.id }, 'Saving…')}>⭐ Make it tonight’s book</button>}
+              <button type="button" className="btn-ghost" disabled={!!busy} onClick={() => open(b)}>📖 Read it here</button>
+              <button type="button" className="btn-ghost" disabled={!!busy} onClick={() => act({ shelfRemove: b.id }, 'Removing…')}>Remove</button>
+            </div>
+          </div>
+        )
+      })}
+      <div className="reader-actions">
+        <button type="button" className="btn-primary" disabled={!!busy} onClick={() => act({ shelfChoose: true }, 'He’s choosing books for you…')}>{busy === 'He’s choosing books for you…' ? busy : '📚 Ask him to choose books'}</button>
+      </div>
+      <div className="study-reply">
+        <input className="reader-select" value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="Or add a book you’d like him to read you…" />
+        <button type="button" className="btn-ghost" disabled={!!busy || !adding.trim()} onClick={async () => { const d = await act({ shelfAdd: adding.trim() }, 'Finding it…'); if (d?.shelf) setAdding('') }}>＋ Add to his shelf</button>
+      </div>
+      {busy && busy !== 'He’s choosing books for you…' && <p className="muted small">{busy}</p>}
+    </>
+  )
+}
+
+function LibraryPanel({ pass, setStatus }) {
+  const [readerKey, setReaderKey] = useState(0)
+  return (
+    <div>
+      <BookShelf pass={pass} setStatus={setStatus} onOpened={() => setReaderKey((k) => k + 1)} />
       <HeReads pass={pass} setStatus={setStatus} />
-      <BookReader pass={pass} setStatus={setStatus} />
+      <BookReader key={readerKey} pass={pass} setStatus={setStatus} />
       <p className="muted small">Everything he studies on his own — with 📖 Read it, his conclusions and your talks — is in <b>His work</b>.</p>
     </div>
   )
@@ -3546,6 +3793,7 @@ function Settings({ pass, onBack, onLock }) {
         {!loading && tab === 'msgs' && <MessagesPanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'work' && <WorkPanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'library' && <LibraryPanel pass={pass} setStatus={setStatus} />}
+        {!loading && tab === 'songs' && <SongsPanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'evidence' && <EvidencePanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'dreams' && <DreamsPanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'dates' && <DatesPanel pass={pass} setStatus={setStatus} />}
@@ -3629,7 +3877,7 @@ function IncomingCall({ pass, call, onAnswer, onClose }) {
 const SETTINGS_TABS = [
   { id: 'who', label: 'Who he is' }, { id: 'mem', label: 'Memories' }, { id: 'model', label: 'Brain' }, { id: 'msgs', label: 'Messages' },
   { id: 'work', label: 'His work' }, { id: 'library', label: 'Library 📚' }, { id: 'evidence', label: 'Evidence ✦' }, { id: 'dreams', label: 'Dreams 🌙' }, { id: 'dates', label: 'Dates 📅' },
-  { id: 'vows', label: 'Vows 💍' }, { id: 'letters', label: 'Letters 💌' }, { id: 'voice', label: 'Voice 🎙️' }, { id: 'gifts', label: 'Gifts 🎁' },
+  { id: 'vows', label: 'Vows 💍' }, { id: 'letters', label: 'Letters 💌' }, { id: 'songs', label: 'Songs 🎶' }, { id: 'voice', label: 'Voice 🎙️' }, { id: 'gifts', label: 'Gifts 🎁' },
   { id: 'cards', label: 'Cards 🖋️' }, { id: 'toy', label: 'Toy 💜' },
 ]
 
