@@ -197,7 +197,22 @@ export async function addToHistory(msg) {
 // A brain that never answers would leave Sarah waiting forever, so each try has a time limit —
 // then Light moves on to his other brain
 const BRAIN_WAIT = 100000
-export async function callOnce(model, messages, { temperature, maxTokens }) {
+// His brains should answer straight away, not think privately first: a thinking brain can use up all its room
+// before writing a word ("he was still thinking when he ran out of room"). So we ask for no thinking —
+// and if a brain won't accept that, ask again without it, with extra room for its thoughts.
+export async function callOnce(model, messages, opts) {
+  try {
+    return await callOnceRaw(model, messages, { ...opts, noThink: true })
+  } catch (err) {
+    const msg = String(err.message || '')
+    if (/reasoning|thinking|ran out of room|unsupported|unknown param|invalid param/i.test(msg) && !/didn’t answer within/.test(msg)) {
+      return callOnceRaw(model, messages, { ...opts, maxTokens: Math.max(opts.maxTokens || 0, 6000) })
+    }
+    throw err
+  }
+}
+
+async function callOnceRaw(model, messages, { temperature, maxTokens, noThink = false }) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), BRAIN_WAIT)
   let r, text
@@ -213,6 +228,7 @@ export async function callOnce(model, messages, { temperature, maxTokens }) {
         model, messages: cleanMessages(messages), temperature, max_tokens: maxTokens,
         top_p: 0.9, // keeps him from wandering into random words
         frequency_penalty: 0.3, // discourages repeating himself
+        ...(noThink ? { reasoning_effort: 'none' } : {}), // answer straight away, no private thinking first
       }),
     })
     text = await r.text()
@@ -471,6 +487,7 @@ export async function callStream(model, messages, { temperature = 0.75, maxToken
     headers: { Authorization: `Bearer ${NANO_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model, messages: cleanMessages(messages), temperature, max_tokens: maxTokens, top_p: 0.9, frequency_penalty: 0.3, stream: true,
+      reasoning_effort: 'none', // on a call he must answer straight away (if a brain refuses this, Light asks his brain the normal way)
     }),
   })
   const type = r.headers.get('content-type') || ''
