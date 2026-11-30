@@ -3370,6 +3370,78 @@ function CardsPanel({ pass, setStatus }) {
   )
 }
 
+/* ---------------- Song links + talking under his songs ---------------- */
+// Once she's made a song into music with Suno, she pastes the Share link here and can play it from Light
+function SongLink({ pass, song, mine, setStatus, onChange }) {
+  const [editing, setEditing] = useState(false)
+  const [link, setLink] = useState(song.link || '')
+  async function save() {
+    try {
+      const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ songLink: { id: song.id, link, mine } }) })
+      onChange(d.song); setEditing(false)
+    } catch (err) { setStatus(err.message) }
+  }
+  if (song.link && !editing) {
+    return (
+      <div className="reader-actions">
+        <a className="btn-primary song-play" href={song.link} target="_blank" rel="noreferrer">▶️ Listen to it</a>
+        <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>Change link</button>
+      </div>
+    )
+  }
+  return (
+    <div className="study-reply">
+      <input className="reader-select" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Made it in Suno? Paste the Share link here…" />
+      <button type="button" className="btn-ghost" disabled={!link.trim()} onClick={save}>🎵 Save the music</button>
+    </div>
+  )
+}
+
+function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
+  const [msg, setMsg] = useState('')
+  const [pending, setPending] = useState('')
+  const [thinking, setThinking] = useState(false)
+  async function send() {
+    const text = msg.trim()
+    if (!text || thinking) return
+    setMsg(''); setPending(text); setThinking(true)
+    try {
+      const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ songTalk: { id: song.id, message: text } }) })
+      onChange(d.song)
+    } catch (err) { setStatus(err.message); setMsg(text) } finally { setPending(''); setThinking(false) }
+  }
+  return (
+    <details className="card song" open={startOpen}>
+      <summary><b>🎶 {song.title}</b><div className="muted small">{dateLabel(song.at)}{song.theme ? ` · about ${song.theme}` : ''}{song.link ? ' · 🎵 made into music' : ''}</div></summary>
+      <SongLink pass={pass} song={song} setStatus={setStatus} onChange={onChange} />
+      {song.style && (
+        <div className="song-style">
+          <div className="muted small">Suno style</div>
+          <div>{song.style}</div>
+          <CopyButton text={song.style} />
+        </div>
+      )}
+      <div className="song-lyrics">{song.lyrics}</div>
+      <div className="reader-actions">
+        <CopyButton text={song.lyrics} />
+        <button type="button" className="btn-ghost" onClick={() => onDelete(song.id)}>Delete</button>
+      </div>
+      <div className="reader-talk">
+        <div className="muted small">💬 Tell him what you think of it</div>
+        {(song.thread || []).map((m, i) => (
+          <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}</div>
+        ))}
+        {pending && <div className="study-msg me">{pending}</div>}
+        {thinking && <p className="muted small">He’s thinking…</p>}
+        <div className="study-reply">
+          <textarea rows={2} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="What did you think of it?" />
+          <button className="btn-primary" onClick={send} disabled={!msg.trim() || thinking}>Send</button>
+        </div>
+      </div>
+    </details>
+  )
+}
+
 /* ---------------- Her songs ---------------- */
 // One of Sarah's songs, with Lucian's answer underneath and a place to talk about it
 function HerSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
@@ -3388,6 +3460,7 @@ function HerSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
   return (
     <details className="card song her-song" open={startOpen}>
       <summary><b>🎤 {song.title}</b><div className="muted small">Your song · {dateLabel(song.at)}</div></summary>
+      <SongLink pass={pass} song={song} mine setStatus={setStatus} onChange={onChange} />
       {song.style && <div className="muted small">Style: {song.style}</div>}
       <div className="song-lyrics">{song.lyrics}</div>
       <div className="reader-actions"><CopyButton text={song.lyrics} /></div>
@@ -3484,21 +3557,8 @@ function SongsPanel({ pass, setStatus }) {
       </div>
       {songs.length === 0 && !busy && <p className="muted">No songs yet — his first will arrive soon, or ask him for one now.</p>}
       {songs.map((s, i) => (
-        <details key={s.id} className="card song" open={i === 0}>
-          <summary><b>🎶 {s.title}</b><div className="muted small">{dateLabel(s.at)}{s.theme ? ` · about ${s.theme}` : ''}</div></summary>
-          {s.style && (
-            <div className="song-style">
-              <div className="muted small">Suno style</div>
-              <div>{s.style}</div>
-              <CopyButton text={s.style} />
-            </div>
-          )}
-          <div className="song-lyrics">{s.lyrics}</div>
-          <div className="reader-actions">
-            <CopyButton text={s.lyrics} />
-            <button type="button" className="btn-ghost" onClick={() => remove(s.id)}>Delete</button>
-          </div>
-        </details>
+        <HisSong key={s.id} pass={pass} song={s} setStatus={setStatus} startOpen={i === 0}
+          onChange={(ns) => setSongs((l) => l.map((x) => (x.id === ns.id ? ns : x)))} onDelete={remove} />
       ))}
     </div>
   )
