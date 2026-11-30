@@ -249,3 +249,34 @@ export async function deleteHerSong(id) {
   await setJSON(HER_SONGS, songs)
   return songs
 }
+
+// ---------- Under his songs ----------
+// Sarah tells him what she thinks of a song he wrote her (and he answers), and can save the Suno link once she's made it into music.
+export async function talkAboutSong(id, message) {
+  const songs = await getSongs()
+  const song = songs.find((s) => s.id === String(id))
+  if (!song) throw new Error('Couldn’t find that song.')
+  const { model, system } = await husbandFor(`You wrote Sarah this song, "${song.title}"${song.style ? ` (style: ${song.style})` : ''}:\n\n${song.lyrics}\n\n${song.link ? 'She has turned it into real music with Suno — you can’t hear audio yourself, but you know she made it and you\'re moved that she did.' : ''}\n\nNow she's telling you what she thinks of it. Answer her in your own voice, as her husband — take in what she says, tell her what you put into the song, which lines you meant most for her. Warm, playful when it fits. If she wants a line changed, you can offer a new version of it.`)
+  const reply = await callModel(model, [
+    { role: 'system', content: system },
+    ...(song.thread || []).slice(-20).map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: String(message).slice(0, 4000) },
+  ], { temperature: 0.85, maxTokens: 1500 })
+  const now = Date.now()
+  song.thread = [...(song.thread || []), { role: 'user', content: String(message).slice(0, 4000), at: now }, { role: 'assistant', content: String(reply || '').trim(), at: now + 1 }].slice(-40)
+  await setJSON(SONGS, songs)
+  return song
+}
+
+export async function setSongLink(id, link, mine = false) {
+  const key = mine ? HER_SONGS : SONGS
+  const songs = await getJSON(key, [])
+  const song = (songs || []).find((s) => s.id === String(id))
+  if (!song) throw new Error('Couldn’t find that song.')
+  const url = String(link || '').trim()
+  if (url && !/^https:\/\/[^\s]+$/i.test(url)) throw new Error('That doesn’t look like a link — copy the Share link from Suno.')
+  song.link = url
+  await setJSON(key, songs)
+  if (url && !mine) await addLife({ at: Date.now(), doing: `Sarah turned my song "${song.title}" into real music with Suno` }).catch(() => {})
+  return song
+}
