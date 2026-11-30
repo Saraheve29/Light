@@ -1,6 +1,6 @@
 import { checkAuth } from './_lib.js'
 import printHandler from './_printapi.js'
-import { getLetters, getLetterSettings, saveLetterSettings, writeLetter, replyToLetter, getSongs, writeSong, deleteSong, getHerSongs, addHerSong, talkAboutHerSong, deleteHerSong } from './_letters.js'
+import { getLetters, getLetterSettings, saveLetterSettings, writeLetter, replyToLetter, getSongs, writeSong, deleteSong, getHerSongs, addHerSong, talkAboutHerSong, deleteHerSong, talkAboutSong, setSongLink } from './_letters.js'
 
 // GET  → his letters (newest first) and the letter schedule
 // POST → { settings } | { writeNow: true } | { reply: { id, message } } (she writes back under a letter)
@@ -31,6 +31,11 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, song: await talkAboutHerSong(String(req.body.herSongTalk.id), req.body.herSongTalk.message.trim()) })
       }
       if (req.body?.deleteHerSong) { await deleteHerSong(req.body.deleteHerSong); return res.status(200).json({ ok: true }) }
+      // Under his songs: tell him what you think (he answers), and save your Suno link (his songs or yours)
+      if (req.body?.songTalk && typeof req.body.songTalk.message === 'string' && req.body.songTalk.message.trim()) {
+        return res.status(200).json({ ok: true, song: await talkAboutSong(String(req.body.songTalk.id), req.body.songTalk.message.trim()) })
+      }
+      if (req.body?.songLink) return res.status(200).json({ ok: true, song: await setSongLink(String(req.body.songLink.id), req.body.songLink.link, !!req.body.songLink.mine) })
       if (settings) return res.status(200).json({ ok: true, settings: await saveLetterSettings(settings) })
       if (writeNow === true) return res.status(200).json({ ok: true, letter: await writeLetter() })
       return res.status(400).json({ error: 'Nothing to do.' })
