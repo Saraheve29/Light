@@ -6,7 +6,7 @@ import { sendToAll } from './_push.js'
 import { doWork, workContext, markTold } from './_work.js'
 import { readingTick } from './_reading.js'
 import { giftTick } from './_gifts.js'
-import { letterTick } from './_letters.js'
+import { letterTick, songTick } from './_letters.js'
 import { cardTick } from './_print.js'
 import { diaryTick, makeCallProfile , heartTick, moodTick } from './_recall.js'
 import { sendText, ringSarah, getCall, checkInTick, goodnightTick } from './_calls.js'
@@ -53,6 +53,7 @@ export default async function handler(req, res) {
     if (!force) {
       try { gift = await giftTick() } catch (err) { gift = { gift: 'error', reason: err.message } }
       try { await letterTick() } catch { /* try again next hour */ }
+      try { await songTick() } catch { /* try again next hour */ } // in the gaps, he writes her songs
       try { await cardTick() } catch { /* try again next hour */ }
       try { await diaryTick() } catch { /* try again next hour */ }
       try { await heartTick() } catch { /* try again next hour */ }
