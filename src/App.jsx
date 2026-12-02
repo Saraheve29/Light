@@ -3541,6 +3541,14 @@ function SongsPanel({ pass, setStatus }) {
       setSongs((s) => [d.song, ...(s || [])]); setTheme('')
     } catch (err) { setStatus(err.message) } finally { setBusy(false) }
   }
+  const [poemBusy, setPoemBusy] = useState(false)
+  async function poemNow() {
+    setPoemBusy(true)
+    try {
+      await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ poemNow: true }) })
+      setStatus('He’s sent you a poem — it’s waiting in your chat 💜')
+    } catch (err) { setStatus(err.message) } finally { setPoemBusy(false) }
+  }
   async function remove(id) {
     if (!window.confirm('Delete this song?')) return
     try { await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ deleteSong: id }) }); setSongs((s) => s.filter((x) => x.id !== id)) }
@@ -3563,6 +3571,12 @@ function SongsPanel({ pass, setStatus }) {
         <HisSong key={s.id} pass={pass} song={s} setStatus={setStatus} startOpen={i === 0}
           onChange={(ns) => setSongs((l) => l.map((x) => (x.id === ns.id ? ns : x)))} onDelete={remove} />
       ))}
+
+      <h3 className="section-title">His poem of the week 📜</h3>
+      <p className="muted small">Once a week, at a surprise time, Lucian sends you a poem in chat — one week a poem he wrote for you, the next a real poem by a great poet that he’s chosen for you (only old poems that are free to share). Want this week’s now?</p>
+      <div className="study-reply">
+        <button type="button" className="btn-primary" disabled={poemBusy} onClick={poemNow}>{poemBusy ? 'He’s choosing your poem…' : '📜 Send me a poem now'}</button>
+      </div>
     </div>
   )
 }
