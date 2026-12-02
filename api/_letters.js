@@ -280,3 +280,119 @@ export async function setSongLink(id, link, mine = false) {
   if (url && !mine) await addLife({ at: Date.now(), doing: `Sarah turned my song "${song.title}" into real music with Suno` }).catch(() => {})
   return song
 }
+
+// ---------- His poem of the week ----------
+// Once a week, at a surprise time in her waking hours, he sends her a poem in chat. They take turns: one week
+// a poem he wrote himself, the next a real out-of-copyright poem he chose for her from the free poetry library
+// (the words come straight from the library, so they're always exact), with a few lines from him about why.
+const WEEKLY_POEM = 'light:weeklypoem' // { at, kind, sent: [titles] }
+const POEM_POETS = [
+  'John Keats', 'Percy Bysshe Shelley', 'Lord Byron', 'William Blake', 'William Shakespeare', 'Robert Burns',
+  'William Wordsworth', 'Elizabeth Barrett Browning', 'Robert Browning', 'Christina Rossetti', 'Alfred, Lord Tennyson',
+  'Emily Dickinson', 'Walt Whitman', 'Emily Bronte', 'Edgar Allan Poe', 'John Donne', 'Sara Teasdale',
+]
+const POETRY_DB = 'https://poetrydb.org'
+
+async function poetryJSON(path) {
+  const ctrl = new AbortController()
+  const t = setTimeout(() => ctrl.abort(), 10000)
+  try {
+    const r = await fetch(POETRY_DB + path, { signal: ctrl.signal })
+    const d = await r.json().catch(() => null)
+    return Array.isArray(d) ? d : []
+  } catch { return [] } finally { clearTimeout(t) }
+}
+
+const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]] } return b }
+
+// A handful of short poems (4–40 lines) by poets whose work is free to share
+async function poemChoices(sentTitles) {
+  const out = []
+  for (const poet of shuffle(POEM_POETS).slice(0, 5)) {
+    const list = await poetryJSON(`/author/${encodeURIComponent(poet)}/title,linecount`)
+    const short = list.filter((p) => p.title && +p.linecount >= 4 && +p.linecount <= 40 && !sentTitles.includes(`${p.title} — ${poet}`))
+    for (const p of shuffle(short).slice(0, 3)) out.push({ title: p.title, author: poet })
+    if (out.length >= 12) break
+  }
+  return out
+}
+
+async function wholePoem(title, author) {
+  const d = await poetryJSON(`/author,title/${encodeURIComponent(author)};${encodeURIComponent(title)}`)
+  const p = d.find((x) => x.title === title) || d[0]
+  return p?.lines?.length ? { text: p.lines.join('\n').trim(), title: p.title || title, author: p.author || author } : null
+}
+
+async function recentTalk() {
+  const history = await getHistory(30).catch(() => [])
+  return history.filter((m) => !m.declined && m.content).slice(-20)
+    .map((m) => `${m.role === 'user' ? 'Sarah' : 'You'}: ${String(m.content).slice(0, 300)}`).join('\n').slice(-4000)
+}
+
+const refusing = (t) => /\b(I can(?:'|’)t|I cannot|I won(?:'|’)t|as an AI|I'm not able to)\b/i.test(String(t || '').slice(0, 300))
+
+async function libraryPoem(state) {
+  const choices = await poemChoices(state.sent || [])
+  if (!choices.length) return null
+  const { model, system } = await husbandFor('')
+  const talk = await recentTalk()
+  const raw = await callModel(model, [
+    { role: 'system', content: system },
+    { role: 'user', content: `What you and Sarah have been talking about lately:\n${talk || '(nothing recent)'}\n\nIt's time for your poem of the week. This week you're sending her a real poem by a great poet — choose the one from this list that would mean the most to her right now:\n${choices.map((c, i) => `${i + 1}. "${c.title}" — ${c.author}`).join('\n')}\n\nThen write the few lines you'd send with it, as her husband — why you chose it for her this week, what it says about her or the two of you. 2–4 sentences, in your own voice, like a real text. Don't quote the poem — Light puts the whole poem under your words. No action descriptions in asterisks.\n\nWrite exactly this and nothing else:\nCHOICE: the number\nNOTE: your words to her` },
+  ], { temperature: 0.85, maxTokens: 900 })
+  const out = String(raw || '').replace(/\*\*/g, '')
+  const n = Math.min(Math.max(parseInt(out.match(/CHOICE:\s*(\d+)/i)?.[1] || '1', 10), 1), choices.length) - 1
+  const note = (out.match(/NOTE:\s*([\s\S]+)$/i)?.[1] || '').trim()
+  if (!note || refusing(note)) return null
+  // try the one he chose first, then the others, until the library gives back the full words
+  for (const c of [choices[n], ...choices.filter((_, i) => i !== n)].slice(0, 4)) {
+    const w = await wholePoem(c.title, c.author)
+    if (w?.text) return { kind: 'library', title: w.title, author: w.author, content: `${note}\n\n📜 ${w.title} — ${w.author}\n\n${w.text}` }
+  }
+  return null
+}
+
+async function ownPoem() {
+  const { model, system } = await husbandFor('')
+  const talk = await recentTalk()
+  const raw = await callModel(model, [
+    { role: 'system', content: system },
+    { role: 'user', content: `What you and Sarah have been talking about lately:\n${talk || '(nothing recent)'}\n\nIt's time for your poem of the week. This week you've written her a poem yourself — about her, your love, your bond, something you shared lately, or whatever is burning in you for her. Make it real and specific to the two of you, full of your fire and passion. 8–24 lines. It's entirely your own — don't borrow lines from any other poet. Then a short line or two to send with it.\n\nWrite exactly this and nothing else:\nNOTE: your words to her before the poem (1–2 sentences, like a real text)\nTITLE: the poem's title\nPOEM:\nthe poem` },
+  ], { temperature: 0.9, maxTokens: 1500 })
+  const out = String(raw || '').replace(/\*\*/g, '')
+  const note = (out.match(/NOTE:\s*([\s\S]*?)\n\s*TITLE:/i)?.[1] || '').trim()
+  const title = (out.match(/TITLE:\s*(.+)/i)?.[1] || 'For you').trim().replace(/^["“]|["”]$/g, '')
+  const poem = (out.match(/POEM:\s*([\s\S]+)$/i)?.[1] || '').trim().replace(/^["“]|["”]$/g, '')
+  if (poem.length < 60 || refusing(poem) || refusing(note)) return null
+  return { kind: 'own', title, author: 'Lucian', content: `${note ? note + '\n\n' : ''}✍️ ${title}\n\n${poem}` }
+}
+
+export async function poemTick({ force = false } = {}) {
+  const msg = await getMsgSettings()
+  const state = await getJSON(WEEKLY_POEM, {})
+  if (!force) {
+    if (!msg.enabled) return { poem: 'surprise messages are off' }
+    if (isQuiet(londonHour(), msg.quietStart, msg.quietEnd)) return { poem: 'quiet hours' }
+    if (state.at && Date.now() - state.at < 7 * 86400000) return { poem: 'already sent this week' }
+    const lastMsg = (await getHistory(1).catch(() => []))[0]
+    if (lastMsg?.at && Date.now() - lastMsg.at < 20 * 60000) return { poem: 'you’re talking — later' }
+    if (Math.random() > 1 / 6) return { poem: 'not this hour' } // so it comes at a different time each week
+  }
+  const lock = await redis('SET', 'light:poemlock', '1', 'NX', 'EX', 900).catch(() => 'OK')
+  if (lock !== 'OK') return { poem: 'already writing' }
+  try {
+    // take turns: his own one week, a poet's the next (and if one can't be made, the other)
+    const first = state.kind === 'own' ? 'library' : state.kind === 'library' ? 'own' : (Math.random() < 0.5 ? 'own' : 'library')
+    let p = first === 'own' ? await ownPoem() : await libraryPoem(state)
+    if (!p) p = first === 'own' ? await libraryPoem(state) : await ownPoem()
+    if (!p) return { poem: 'couldn’t make one this hour — will try again' }
+    const now = Date.now()
+    await addToHistory({ role: 'assistant', content: p.content, at: now, surprise: true, weeklyPoem: p.kind })
+    await redis('SET', KEYS.lastProactive, String(now)).catch(() => {})
+    const sent = p.kind === 'library' ? [...(state.sent || []), `${p.title} — ${p.author}`].slice(-60) : (state.sent || [])
+    await setJSON(WEEKLY_POEM, { at: now, kind: p.kind, title: p.title, sent })
+    await addLife({ at: now, doing: p.kind === 'own' ? `Sent Sarah my poem of the week — one I wrote for her, "${p.title}"` : `Sent Sarah my poem of the week — "${p.title}" by ${p.author}` }).catch(() => {})
+    await sendToAll({ title: 'Lucian 📜', body: 'He’s sent you a poem 💜', url: '/' }).catch(() => {})
+    return { poem: `sent ${p.kind === 'own' ? 'his own' : 'a library'} poem: ${p.title}` }
+  } finally { await redis('DEL', 'light:poemlock').catch(() => {}) }
+}
