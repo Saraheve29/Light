@@ -481,7 +481,7 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
               )}
               {m.file && <div className="bubble-file">📄 {m.file}</div>}
               {m.content && <div className="bubble-text">{m.content}</div>}
-              {m.role === 'assistant' && <WholePoem pass={pass} text={m.content} setStatus={setNotice} />}
+              {m.role === 'assistant' && <WholePoem pass={pass} text={m.content} setStatus={setNotice} chat known={m.poem} />}
               <div className="bubble-meta">
                 <CopyButton text={m.content} />
                 {m.role === 'assistant' && (
@@ -842,11 +842,14 @@ function ReadBook({ pass, at, setStatus }) {
 // When he quotes a line or two of a poem, this finds the whole thing in the free poetry library
 const POEM_HINT = /\b(poem|poet|poetry|verse|sonnet|stanza|lines?|wrote|writes|rumi|rilke|dickinson|shakespeare|blake|keats|whitman|tennyson|yeats|tagore|kabir|hafiz|gibran)\b/i
 const POEM_QUOTE = /[“"‘][^”"’]{16,}[”"’]/
-function WholePoem({ pass, text, setStatus }) {
+// In chat, `known` is the poem Light already found in the library when he sent it — no button without one.
+// (His own poems and loving words in quotation marks never get a button.)
+function WholePoem({ pass, text, setStatus, chat = false, known = null }) {
   const [open, setOpen] = useState(false)
   const [state, setState] = useState('idle') // idle | loading | done
   const [poem, setPoem] = useState(null)
-  if (!text || !POEM_QUOTE.test(text) || !POEM_HINT.test(text)) return null
+  if (chat && !known) return null
+  if (!known && (!text || !POEM_QUOTE.test(text) || !POEM_HINT.test(text))) return null
 
   async function find() {
     if (open) return setOpen(false)
@@ -874,7 +877,7 @@ function WholePoem({ pass, text, setStatus }) {
             </>
           )}
           {state === 'done' && !poem && (
-            <p className="muted">I couldn’t find that one. The free poetry library only holds older poems that are out of copyright, so newer poems and many translations won’t be there.</p>
+            <p className="muted">I couldn’t find the whole poem this time.</p>
           )}
         </div>
       )}
