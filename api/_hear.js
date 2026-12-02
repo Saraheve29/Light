@@ -155,10 +155,10 @@ export default async function handler(req, res) {
       return res.status(402).json({ error: 'Turning your voice into words needs a little NanoGPT pay-as-you-go balance (the same balance his voice uses).' })
     }
     if (msgs.length && msgs.every(isRegion)) {
-      return res.status(502).json({ error: 'NanoGPT’s voice-to-words listeners are all saying “not available in your region” right now. This is on NanoGPT’s side, not your phone. Try again in a little while, or type to him in the meantime.' })
+      return res.status(502).json({ error: `NanoGPT’s voice-to-words listeners are all saying “not available in your region” right now (Light asked from ${process.env.VERCEL_REGION || 'an unknown region'}). This is on NanoGPT’s side, not your phone. Type to him in the meantime.` })
     }
     const list = failed.map(([fm, why]) => `${fm}: ${why}`).join(' · ')
-    res.status(502).json({ error: 'Couldn’t make out the recording. ' + list })
+    res.status(502).json({ error: `Couldn’t make out the recording (from ${process.env.VERCEL_REGION || '?'}). ` + list })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
