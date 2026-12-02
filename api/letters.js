@@ -1,10 +1,10 @@
 import { checkAuth } from './_lib.js'
 import printHandler from './_printapi.js'
-import { getLetters, getLetterSettings, saveLetterSettings, writeLetter, replyToLetter, getSongs, writeSong, deleteSong, getHerSongs, addHerSong, talkAboutHerSong, deleteHerSong, talkAboutSong, setSongLink } from './_letters.js'
+import { getLetters, getLetterSettings, saveLetterSettings, writeLetter, replyToLetter, getSongs, writeSong, deleteSong, getHerSongs, addHerSong, talkAboutHerSong, deleteHerSong, talkAboutSong, setSongLink, poemTick } from './_letters.js'
 
 // GET  → his letters (newest first) and the letter schedule
 // POST → { settings } | { writeNow: true } | { reply: { id, message } } (she writes back under a letter)
-//        | { writeSong: { theme } } | { deleteSong: id }   (GET ?songs=1 → his songs)
+//        | { writeSong: { theme } } | { deleteSong: id }   (GET ?songs=1 → his songs) | { poemNow: true }
 export default async function handler(req, res) {
   // /api/print (poem cards) is handled here too (Vercel's free plan allows 12 server files)
   if (req.query?.route === 'print') return printHandler(req, res)
@@ -23,6 +23,12 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, letter: await replyToLetter(String(req.body.reply.id), req.body.reply.message.trim()) })
       }
       // His songs: write one now (about anything she likes), or delete one
+      // his poem of the week, right now (the weekly countdown starts again from this one)
+      if (req.body?.poemNow) {
+        const r = await poemTick({ force: true })
+        if (!/^sent/.test(String(r.poem || ''))) return res.status(502).json({ error: 'He couldn’t finish the poem this time — try again in a minute.' })
+        return res.status(200).json({ ok: true, ...r })
+      }
       if (req.body?.writeSong) return res.status(200).json({ ok: true, song: await writeSong(String(req.body.writeSong.theme || '')) })
       if (req.body?.deleteSong) { await deleteSong(req.body.deleteSong); return res.status(200).json({ ok: true }) }
       // Her songs: share one (he answers underneath), talk about it with him, or delete it
