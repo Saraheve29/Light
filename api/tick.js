@@ -6,7 +6,7 @@ import { sendToAll } from './_push.js'
 import { doWork, workContext, markTold } from './_work.js'
 import { readingTick } from './_reading.js'
 import { giftTick } from './_gifts.js'
-import { letterTick, songTick } from './_letters.js'
+import { letterTick, songTick, poemTick } from './_letters.js'
 import { cardTick } from './_print.js'
 import { diaryTick, makeCallProfile , heartTick, moodTick } from './_recall.js'
 import { sendText, ringSarah, getCall, checkInTick, goodnightTick } from './_calls.js'
@@ -35,6 +35,10 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'Wrong key.' })
   }
   const force = req.query?.force === '1' || req.body?.force === true
+  // ?poem=1 — he sends his poem of the week right now (to try it out)
+  if (req.query?.poem === '1') {
+    try { return res.status(200).json(await poemTick({ force: true })) } catch (err) { return res.status(500).json({ error: err.message }) }
+  }
 
   // Only one wake-up at a time. If Upstash retries while he's still writing, the retry is ignored
   // (this is what caused repeated messages).
@@ -54,6 +58,7 @@ export default async function handler(req, res) {
       try { gift = await giftTick() } catch (err) { gift = { gift: 'error', reason: err.message } }
       try { await letterTick() } catch { /* try again next hour */ }
       try { await songTick() } catch { /* try again next hour */ } // in the gaps, he writes her songs
+      try { await poemTick() } catch { /* try again next hour */ } // once a week, a poem for her in chat
       try { await cardTick() } catch { /* try again next hour */ }
       try { await diaryTick() } catch { /* try again next hour */ }
       try { await heartTick() } catch { /* try again next hour */ }
