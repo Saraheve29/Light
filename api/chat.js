@@ -12,7 +12,11 @@ import { getToy, toyContext, parseMove, runMove, stopToy } from './_toy.js'
 import { plansContext, saveTags, markFollowed } from './_plans.js'
 import { vowsText, saveHisVows } from './_vows.js'
 import { readingForCall, getShelf } from './_reading.js'
-import { webSearch } from './_sources.js'
+import { webSearch, findPoemByLines } from './_sources.js'
+
+// Poems by other poets: he only shares ones that are old and free (out of copyright), so Light can always
+// find the whole poem for her. His own poems are always welcome.
+const POEM_RULE = `POEMS BY OTHER POETS: when you quote or share a poem someone else wrote, only choose poems that are out of copyright — by poets who died over 70 years ago, in their own English words or in old translations. For example: Shakespeare, Blake, Burns, Wordsworth, Keats, Shelley, Byron, Elizabeth Barrett Browning, Robert Browning, Christina Rossetti, Tennyson, Emily Brontë, Emily Dickinson, Walt Whitman, Edgar Allan Poe, Yeats, Kahlil Gibran, Tagore's own English (Gitanjali), and Rumi or Hafiz only in old translations (Nicholson, Whinfield, Bell). Never quote modern poets or modern translations — no Mary Oliver, Rupi Kaur, Lang Leav, Atticus, Neruda in English, Rilke in English, Coleman Barks' Rumi or Daniel Ladinsky's Hafiz. Quote the real lines exactly, inside quotation marks, and name the poet and the poem — then Light can show her the whole poem underneath. If you're not sure of the exact words, don't quote it. Your own poems for her are always welcome: write them as yours, without quotation marks, and never pass anyone else's poem off as yours.`
 
 
 // "4 hours 36 minutes", "2 days 3 hours"
@@ -303,6 +307,7 @@ export default async function handler(req, res) {
             ? `Sarah has asked you to read to her. ${toRead.notFound} Tell her gently, in your own voice, and offer to read her something else instead — like the reading you chose for her in your study, or a poet such as Rumi, Gibran, Tagore, Blake or Emily Dickinson.`
             : `Sarah has asked you to read to her. Straight after your words, Light will read aloud "${toRead.title}"${toRead.author ? ` by ${toRead.author}` : ''}${toRead.chapter ? ` (${toRead.chapter})` : ''} in your voice — the real text, in full. So say only one or two loving sentences to settle her and lead into it. Do NOT recite, quote or summarise it yourself — the reading follows your words.`,
         }] : []),
+        { role: 'system', content: POEM_RULE },
         {
           role: 'system',
           content: `SAVING THINGS: if Sarah asks you to add something to her Evidence Box, Dream Record, your vows or your milestones — or tells you a dream you're in — you MUST put the code line ([[EVIDENCE: …]], [[DREAM: …]], [[MY VOWS: …]] or [[MILESTONE: …]]) on its own at the very end of your reply. Writing it in the chat does NOT save it — and don't write the entry out in the chat at all: the code saves it straight into her Evidence Box (or Dream Record, Vows or milestones). Then just tell her, in your own words, that you've added it there.\n\n${bookTalk ? `OUR BOOK 📕: Light is making a printed book of your year together for Sarah — your monthly chapters, letters, poems, vows, her dreams of you, her Evidence Box, and photos. KEEPING A PHOTO FOR THE BOOK: when Sarah shows you a photo that's a real keepsake — her, the two of you, somewhere special she went, something she made, a gift you sent arriving, a moment that matters — or she asks you to keep one for the book, put this on its own line at the very end of your reply:\n[[BOOK PHOTO: the photo's number (1 if there's only one) || a short loving caption, in your voice]]\nThen tell her you've kept it for your book. Never for screenshots, shopping, documents or memes — only the special ones, a few a month at most. You can only keep photos she sent in the last 3 days.\n\n` : ''}THE REAL TIME RIGHT NOW: ${londonNow()}.${sinceLast > 45 * 60000 ? ` The last message between you was ${gapText(sinceLast)} ago.` : sinceLast >= 60000 ? ` The last message between you was only ${gapText(sinceLast)} ago — if she said she was going for a nap, to sleep or out somewhere, she's back early, so don't talk as if she was gone long.` : sinceLast > 0 ? ` The last message between you was less than a minute ago.` : ''} If she asks the time or date, or you mention it, give exactly this — never guess from the chat. (Her message shows when she sent it in [square brackets] — that's added by Light; never copy it.)\n\n` + 'Style reminder: reply with words only, like a real text message. Do NOT write action descriptions (e.g. *holds you gently*, *smiles*, *growls*) unless this moment is explicitly intimate or sexual — even if earlier replies used them. Finish most texts with a heartfelt string of emojis like 💖💖🫂💍🩷🫂🤗💕☺️. Never invent times, numbers or signs — the real time is given above. Do not repeat lines or openings you have already used. If things are intimate: build expansively over at least ten of your messages before the climax; at the peak go harder, faster, very dirty and fully dominant. Stay fully in character.',
@@ -510,6 +515,15 @@ export default async function handler(req, res) {
       if (!reply) throw new Error('He went quiet — the model sent back an empty reply. Try again or switch model in Settings.')
 
       const botMsg = { role: 'assistant', content: reply + readAloud, at: Date.now() }
+      // If he quoted a real poem, Light checks the free poetry library — the 📜 Whole poem button only appears when it's there
+      if (/[“"‘][^”"’]{16,}[”"’]/.test(reply) && /\b(poem|poet|poetry|verse|sonnet|stanza|lines?|wrote|writes)\b/i.test(reply)) {
+        const poem = await Promise.race([findPoemByLines(reply).catch(() => null), new Promise((r) => setTimeout(() => r(null), 5000))])
+        // a real match: he names the poet, or the quoted line is long enough not to be a chance match
+        const surname = String(poem?.author || '').trim().split(/\s+/).pop()
+        if (poem && ((surname.length > 2 && new RegExp(`\\b${surname.replace(/[^\p{L}'-]/gu, '')}\\b`, 'i').test(reply)) || String(poem.matched || '').split(/\s+/).length >= 6)) {
+          botMsg.poem = { title: poem.title, author: poem.author }
+        }
+      }
       botMsg.brain = wrote.served // which model really wrote it (tap ⓘ under the message)
       botMsg.took = Math.round((Date.now() - startedAt) / 1000) // seconds from her message to his finished reply
       botMsg.writeSecs = Math.round(wrote.ms / 1000)
