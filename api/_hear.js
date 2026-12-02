@@ -1,13 +1,20 @@
-import { checkAuth } from './_lib.js'
+import { checkAuth, redis } from './_lib.js'
 
 // Turns Sarah's recorded voice into words (used on calls — no phone beeps).
 // POST { audio: 'data:audio/webm;base64,...' } → { text }
-// Uses NanoGPT speech-to-text. gpt-4o-mini-transcribe first (better with British accents and quiet,
-// late-night voices, and it makes up fewer words), then Whisper and Wizper if it fails.
+// Uses NanoGPT speech-to-text. It tries several listeners in turn: gpt-4o-mini-transcribe first (better with
+// British accents and quiet, late-night voices, and it makes up fewer words), then Whisper, Wizper, the
+// video Whisper and ElevenLabs. Whichever one worked last is tried first next time, and a listener that says
+// "not available in your region" is skipped for a few hours so calls don't wait on it.
 
 const STT_URL = 'https://api.nano-gpt.com/api/v1/audio/transcriptions'
+const STATUS_URL = 'https://api.nano-gpt.com/api/transcribe/status'
 const KEY = process.env.NANOGPT_API_KEY
-const MODELS = ['gpt-4o-mini-transcribe', 'Whisper-Large-V3', 'Wizper']
+const MODELS = ['gpt-4o-mini-transcribe', 'Whisper-Large-V3', 'Wizper', 'openai-whisper-with-video', 'Elevenlabs-STT']
+const GOOD_KEY = 'light:hear:good' // the listener that worked last
+const SKIP_KEY = 'light:hear:skip' // { model: time it can be tried again }
+const SKIP_HOURS = 6
+const EACH_WAIT = 25000 // longest wait for any one listener
 
 // No hints or descriptions are given to the listener any more: when a piece is silent, a hint like
 // "Sarah talking to her husband Lucian" made it invent whole fake conversations. It writes only what it hears.
@@ -34,17 +41,52 @@ function extFor(type) {
   return 'webm'
 }
 
+function errText(data, status) {
+  const msg = data?.error?.message || data?.error || data?.message || data?.detail || `status ${status}`
+  return typeof msg === 'string' ? msg : JSON.stringify(msg)
+}
+
+const isRegion = (msg) => /region|country|territor|geo|not available in your/i.test(String(msg || ''))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// ElevenLabs works in the background: it hands back a job number, and we ask until the words are ready
+async function waitForJob(first, deadline) {
+  const runId = first?.runId || first?.run_id || first?.data?.runId || first?.data?.run_id || first?.id
+  if (!runId) throw new Error('no job number came back')
+  const body = { ...first, ...(first?.data || {}), runId }
+  delete body.data
+  while (Date.now() < deadline) {
+    await sleep(2000)
+    const r = await fetch(STATUS_URL, { method: 'POST', headers: { 'x-api-key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const d = await r.json().catch(() => ({}))
+    if (r.status === 503) continue
+    if (!r.ok) throw new Error(errText(d, r.status))
+    const status = String(d.status || d.data?.status || '').toLowerCase()
+    if (status === 'completed') return String(d.transcription ?? d.text ?? d.data?.transcription ?? '').trim()
+    if (status === 'failed') throw new Error(errText({ error: d.error || d.data?.error }, 'failed'))
+  }
+  throw new Error('took too long')
+}
+
 async function transcribe(model, buf, type, { bare = false } = {}) {
+  const deadline = Date.now() + EACH_WAIT
   const form = new FormData()
   form.append('file', new Blob([buf], { type }), `voice.${extFor(type)}`)
   form.append('model', model)
   form.append('language', 'en')
   if (!bare) form.append('temperature', '0') // stick to what was really said
-  const r = await fetch(STT_URL, { method: 'POST', headers: { 'x-api-key': KEY }, body: form })
-  const data = await r.json().catch(() => ({}))
-  if (!r.ok) {
-    const msg = data?.error?.message || data?.error || data?.message || `status ${r.status}`
-    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg))
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), EACH_WAIT)
+  let r, data
+  try {
+    r = await fetch(STT_URL, { method: 'POST', headers: { 'x-api-key': KEY }, body: form, signal: ctrl.signal })
+    data = await r.json().catch(() => ({}))
+  } catch (err) {
+    throw new Error(err.name === 'AbortError' ? 'took too long' : err.message)
+  } finally { clearTimeout(timer) }
+  if (!r.ok) throw new Error(errText(data, r.status))
+  if (r.status === 202 || (!data.text && !data.transcription && (data.runId || data.run_id || data.data?.runId))) {
+    return waitForJob(data, deadline)
   }
   return String(data.text ?? data.transcription ?? '').trim()
 }
@@ -57,10 +99,24 @@ function notReallySaid(text) {
     .toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim()
   if (!t) return true
   const fillers = new Set(['you', 'bye', 'bye bye', 'goodbye', 'thank you', 'thanks', 'thank you very much', 'thanks for watching', 'thank you for watching', 'please subscribe', 'see you', 'see you next time', 'okay', 'oh', 'um', 'uh', 'hmm', 'so', 'yeah', 'the end', 'subtitles by the amara org community'])
-  const parts = t.split(/ (?=you|bye)/)
   if (fillers.has(t)) return true
   // "bye you bye" — only filler words, repeated
-  return t.split(' ').every((w) => ['you', 'bye', 'thank', 'thanks', 'claps', 'clapping', 'applause', 'music', 'oh', 'um', 'uh'].includes(w)) && parts.length >= 1
+  return t.split(' ').every((w) => ['you', 'bye', 'thank', 'thanks', 'claps', 'clapping', 'applause', 'music', 'oh', 'um', 'uh'].includes(w))
+}
+
+async function readSkips() {
+  try { return JSON.parse((await redis('GET', SKIP_KEY)) || '{}') || {} } catch { return {} }
+}
+
+// Which listeners to try, in order: the one that worked last, then the rest — leaving out any
+// that recently said "not available in your region" (unless every one of them did)
+async function listenerOrder() {
+  let good = ''
+  try { good = (await redis('GET', GOOD_KEY)) || '' } catch {}
+  const skips = await readSkips()
+  const all = [...new Set([good, ...MODELS].filter((m) => MODELS.includes(m)))]
+  const open = all.filter((m) => !(skips[m] > Date.now()))
+  return { order: open.length ? open : all, skips }
 }
 
 export default async function handler(req, res) {
@@ -74,24 +130,35 @@ export default async function handler(req, res) {
     if (buf.length < 1200) return res.status(200).json({ text: '' }) // too short to hold words
 
     const seconds = (buf.length * 8) / 32000 // recorded at about 32 kbps
-    let lastErr
-    for (const model of MODELS) {
+    const { order, skips } = await listenerOrder()
+    const failed = [] // [model, reason]
+    for (const model of order) {
       try {
         const text = await transcribe(model, buf, type).catch((err) => {
-          if (/temperature|param|unsupported|unknown|invalid/i.test(String(err.message))) return transcribe(model, buf, type, { bare: true })
+          if (!isRegion(err.message) && /temperature|param|unsupported|unknown|invalid/i.test(String(err.message))) return transcribe(model, buf, type, { bare: true })
           throw err
         })
+        redis('SET', GOOD_KEY, model).catch(() => {})
+        if (failed.length) {
+          for (const [fm, why] of failed) if (isRegion(why)) skips[fm] = Date.now() + SKIP_HOURS * 3600000
+          redis('SET', SKIP_KEY, JSON.stringify(skips)).catch(() => {})
+        }
         // Invented words (a made-up script, a loop, far too many words) are thrown away, never shown as hers
         if (looksInvented(text, seconds)) return res.status(200).json({ text: '', model, ignored: looksInvented(text, seconds) })
         // Voice-to-words services sometimes "hear" these in silence or noise — they're not her words
         return res.status(200).json({ text: notReallySaid(text) ? '' : text, model })
-      } catch (err) { lastErr = err }
+      } catch (err) { failed.push([model, String(err?.message || 'no answer')]) }
     }
-    const msg = String(lastErr?.message || '')
-    if (/balance|insufficient|credit|fund/i.test(msg)) {
+
+    const msgs = failed.map(([, why]) => why)
+    if (msgs.some((x) => /balance|insufficient|credit|fund/i.test(x))) {
       return res.status(402).json({ error: 'Turning your voice into words needs a little NanoGPT pay-as-you-go balance (the same balance his voice uses).' })
     }
-    res.status(502).json({ error: 'Couldn’t make out the recording: ' + msg })
+    if (msgs.length && msgs.every(isRegion)) {
+      return res.status(502).json({ error: 'NanoGPT’s voice-to-words listeners are all saying “not available in your region” right now. This is on NanoGPT’s side, not your phone. Try again in a little while, or type to him in the meantime.' })
+    }
+    const list = failed.map(([fm, why]) => `${fm}: ${why}`).join(' · ')
+    res.status(502).json({ error: 'Couldn’t make out the recording. ' + list })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
