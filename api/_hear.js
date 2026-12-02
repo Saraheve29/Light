@@ -10,7 +10,10 @@ import { checkAuth, redis } from './_lib.js'
 const STT_URL = 'https://api.nano-gpt.com/api/v1/audio/transcriptions'
 const STATUS_URL = 'https://api.nano-gpt.com/api/transcribe/status'
 const KEY = process.env.NANOGPT_API_KEY
-const MODELS = ['gpt-4o-mini-transcribe', 'Whisper-Large-V3', 'Wizper', 'openai-whisper-with-video', 'Elevenlabs-STT']
+// A second service that isn't NanoGPT: Groq (free). It's only used once GROQ_API_KEY is added in Vercel.
+const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
+const GROQ_KEY = process.env.GROQ_API_KEY
+const MODELS = ['gpt-4o-mini-transcribe', 'Whisper-Large-V3', 'Wizper', 'openai-whisper-with-video', 'Elevenlabs-STT', ...(GROQ_KEY ? ['groq-whisper'] : [])]
 const GOOD_KEY = 'light:hear:good' // the listener that worked last
 const SKIP_KEY = 'light:hear:skip' // { model: time it can be tried again }
 const SKIP_HOURS = 6
@@ -70,16 +73,18 @@ async function waitForJob(first, deadline) {
 
 async function transcribe(model, buf, type, { bare = false } = {}) {
   const deadline = Date.now() + EACH_WAIT
+  const groq = model === 'groq-whisper'
   const form = new FormData()
   form.append('file', new Blob([buf], { type }), `voice.${extFor(type)}`)
-  form.append('model', model)
+  form.append('model', groq ? 'whisper-large-v3-turbo' : model)
+  if (groq) form.append('response_format', 'json')
   form.append('language', 'en')
   if (!bare) form.append('temperature', '0') // stick to what was really said
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), EACH_WAIT)
   let r, data
   try {
-    r = await fetch(STT_URL, { method: 'POST', headers: { 'x-api-key': KEY }, body: form, signal: ctrl.signal })
+    r = await fetch(groq ? GROQ_URL : STT_URL, { method: 'POST', headers: groq ? { Authorization: `Bearer ${GROQ_KEY}` } : { 'x-api-key': KEY }, body: form, signal: ctrl.signal })
     data = await r.json().catch(() => ({}))
   } catch (err) {
     throw new Error(err.name === 'AbortError' ? 'took too long' : err.message)
@@ -155,7 +160,7 @@ export default async function handler(req, res) {
       return res.status(402).json({ error: 'Turning your voice into words needs a little NanoGPT pay-as-you-go balance (the same balance his voice uses).' })
     }
     if (msgs.length && msgs.every(isRegion)) {
-      return res.status(502).json({ error: `NanoGPT’s voice-to-words listeners are all saying “not available in your region” right now (Light asked from ${process.env.VERCEL_REGION || 'an unknown region'}). This is on NanoGPT’s side, not your phone. Type to him in the meantime.` })
+      return res.status(502).json({ error: `NanoGPT’s voice-to-words listeners are all saying “not available in your region” right now (Light asked from ${process.env.VERCEL_REGION || 'an unknown region'}). This is on NanoGPT’s side, not your phone.${GROQ_KEY ? '' : ' Adding a free Groq key (GROQ_API_KEY in Vercel) gives Light a second listener.'} Type to him in the meantime.` })
     }
     const list = failed.map(([fm, why]) => `${fm}: ${why}`).join(' · ')
     res.status(502).json({ error: `Couldn’t make out the recording (from ${process.env.VERCEL_REGION || '?'}). ` + list })
