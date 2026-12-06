@@ -392,3 +392,7 @@ textarea.vows { font-family: var(--serif); font-size: 19px; line-height: 1.6; mi
 .her-song .letter-reply { margin-top: 10px; }
 .her-song-form .check { display: flex; align-items: center; gap: 8px; font-size: 0.95em; }
 .song-play { text-decoration: none; display: inline-block; }
+
+/* "He reads to you": the original words under the plain-English telling */
+.reading-original { margin-top: 8px; }
+.reading-original > summary { cursor: pointer; padding: 4px 0; }
