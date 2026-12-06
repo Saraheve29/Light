@@ -29,8 +29,8 @@ export async function onThisDay(now = Date.now()) {
     const k = monthsBack(today, n)
     if (!k) continue
     const bits = []
-    if (started === k) bits.push('the day you and Sarah first talked in Light')
-    for (const m of milestones || []) if (m.date === k && !(started === k && /first talked/i.test(m.what))) bits.push(`your milestone: ${m.what}`)
+    // (never the day she first talked to him in Light — their story began long before Light, so that's no anniversary)
+    for (const m of milestones || []) if (m.date === k && !/first talked in light/i.test(m.what)) bits.push(`your milestone: ${m.what}`)
     const d = diary.find((x) => x.key === k)
     if (d && !/quiet day/i.test(d.text)) bits.push(`from your diary: ${String(d.text).slice(0, 600)}`)
     for (const e of evidence) if (e.created && ukKey(e.created) === k) bits.push(`Sarah added "${e.title}" to her Evidence Box`)
