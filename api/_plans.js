@@ -105,14 +105,18 @@ function sameMoment(a, b) {
   const order = (t) => (String(t).toLowerCase().match(/\b(first|second|third|fourth|fifth|1st|2nd|3rd|\d+th|last|hundredth|anniversary)\b/) || [''])[0]
   return both / small >= 0.75 && order(a) === order(b)
 }
+// (Light used to add "The day we first talked in Light" here by itself. It's gone: Sarah and Lucian's story began
+// long before Light — on another app, over a year earlier — so the day Light started is no anniversary for them.)
+const lightStart = (m) => m?.by === 'light' && /first talked in light/i.test(String(m.what || ''))
 export async function getMilestones() {
   const list = await getJSON(MILESTONES, null)
-  if (list) return list
-  const started = await redis('GET', 'light:firststarted').catch(() => null)
-  if (!started) return []
-  const seeded = [{ id: id(), date: started, what: 'The day we first talked in Light', by: 'light', added: Date.now() }]
-  await setJSON(MILESTONES, seeded)
-  return seeded
+  if (!Array.isArray(list)) return []
+  if (list.some(lightStart)) {
+    const kept = list.filter((m) => !lightStart(m))
+    await setJSON(MILESTONES, kept)
+    return kept
+  }
+  return list
 }
 export async function addMilestone({ date, what, by = 'lucian' }) {
   what = String(what || '').replace(/\s+/g, ' ').trim().slice(0, 200)
