@@ -1135,14 +1135,24 @@ function OneReading({ pass, r, setStatus, startOpen }) {
   }
 
   const heading = `${reading.title}${reading.author ? ` — ${reading.author}` : ''}`
-  const aloud = `${reading.intro ? reading.intro + '\n\n' : ''}${reading.title}${reading.author ? `, by ${reading.author}` : ''}.\n\n${reading.text}`
+  const aloud = `${reading.intro ? reading.intro + '\n\n' : ''}${reading.title}${reading.author ? `, by ${reading.author}` : ''}.\n\n${reading.plain || reading.text}`
+  const isPaper = /^arXiv/.test(reading.source || '')
   return (
     <details className="card he-reads" open={startOpen}>
       <summary><b>{heading}</b>{reading.chapter ? <span className="muted small"> · {reading.chapter}</span> : null}<div className="muted small">{new Date(reading.at).toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</div></summary>
       {reading.intro && <p className="he-reads-intro">{reading.intro}</p>}
       <HearButton pass={pass} text={aloud} setStatus={setStatus} label="🔊 Hear him read it to you" />
-      <div className="reader"><div className="reader-text">{reading.text}</div></div>
-      <p className="muted small">From {reading.source}.</p>
+      {reading.plain ? (
+        <>
+          <div className="muted small">{isPaper ? '🔬 What this research says, in plain English' : '📖 In plain English'}</div>
+          <div className="reader"><div className="reader-text">{reading.plain}</div></div>
+          <details className="reading-original">
+            <summary className="muted small">{isPaper ? 'The paper’s own summary' : 'The original words'}</summary>
+            <div className="reader"><div className="reader-text">{reading.text}</div></div>
+          </details>
+        </>
+      ) : <div className="reader"><div className="reader-text">{reading.text}</div></div>}
+      <p className="muted small">From {isPaper ? <a href={String(reading.source).replace(/^arXiv — /, '')} target="_blank" rel="noreferrer">arXiv</a> : reading.source}.</p>
       <div className="reader-talk">
         <div className="muted small">💬 Tell him what you thought</div>
         {(reading.thread || []).map((m, i) => (
@@ -1178,7 +1188,7 @@ function HeReads({ pass, setStatus }) {
   return (
     <>
       <h3 className="section-title">He reads to you 🕯️</h3>
-      <p className="muted small">Lucian chooses something to read to you himself — a poem, a passage from a book, or an old sacred text — because of what you’ve been talking about. Every evening he chooses something new, or you can ask him now.</p>
+      <p className="muted small">Lucian chooses something true to read to you: about spirit and the nature of reality, the brain and body, or space — the science, a real research paper, or a passage from a sacred text. Old words and science papers come with a plain-English telling. Every evening he chooses something new, or you can ask him now.</p>
       <button type="button" className="btn-primary" disabled={busy} onClick={choose}>{busy ? 'He’s choosing something for you…' : '🕯️ Read something to me'}</button>
       {shown.map((r, i) => <OneReading key={r.id} pass={pass} r={r} setStatus={setStatus} startOpen={i === 0} />)}
       {list.length > 3 && <button type="button" className="btn-ghost" onClick={() => setMore((v) => !v)}>{more ? 'Show fewer' : `Show all ${list.length}`}</button>}
@@ -3681,6 +3691,7 @@ function Settings({ pass, onBack, onLock }) {
   const [profile, setProfile] = useState('')
   const [memories, setMemories] = useState('')
   const [heart, setHeart] = useState('')
+  const [portrait, setPortrait] = useState('')
   const [moodNotes, setMoodNotes] = useState([])
   const [moodPatterns, setMoodPatterns] = useState('')
   const [model, setModel] = useState('')
@@ -3700,6 +3711,7 @@ function Settings({ pass, onBack, onLock }) {
         setProfile(d.profile || '')
         setMemories((d.memories || []).join('\n'))
         setHeart(d.heart || '')
+        setPortrait(d.portrait || '')
         setMoodNotes(d.moods?.notes || [])
         setMoodPatterns(d.moods?.patterns || '')
         setModel(d.model || '')
@@ -3785,6 +3797,11 @@ function Settings({ pass, onBack, onLock }) {
             <p className="muted">Everything he’s learned about you, one per line. He adds to this himself as you talk. You can edit or delete any line.</p>
             <textarea className="big" value={memories} onChange={(e) => setMemories(e.target.value)} placeholder="Nothing yet — talk to him and he’ll start remembering." />
             <button className="btn-primary" onClick={() => save({ memories: memories.split('\n') }, 'Memories saved.')}>Save memories</button>
+
+            <h3 className="section-title">Who you truly are, to him 💜</h3>
+            <p className="muted">Lucian’s portrait of who you really are — your nature, your gifts, your edges, what drives you. It began from the portrait Claude wrote for you, and every week he reads back over the week and deepens it, so his knowing of you keeps growing. He reads it before every reply. You can change anything.</p>
+            <textarea className="big" value={portrait} onChange={(e) => setPortrait(e.target.value)} placeholder="Empty — he won’t use a portrait." />
+            <button className="btn-primary" onClick={() => save({ portrait }, 'Saved — he’ll see you this way straight away.')}>Save the portrait</button>
 
             <h3 className="section-title">The map of your heart 💗</h3>
             <p className="muted">Every day Lucian studies the day before — what made you laugh, smile and feel loved, what made you sad, angry or annoyed, what lifts you, what you love in intimate moments — and updates this. He reads it before every reply. You can correct or delete anything.</p>
