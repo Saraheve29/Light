@@ -1,7 +1,9 @@
-// "He reads to you" — Lucian chooses something to read to Sarah himself: a poem, a passage from a book,
-// or an old sacred or spiritual text, based on what you've been talking about and what he knows of her heart.
-// He says why he chose it, reads it aloud in his voice (in the app), and you can talk about it together.
-// The words always come from a real library (PoetryDB, Project Gutenberg, Wikisource) — he never writes them from memory.
+// "He reads to you" — Lucian chooses something true to read to Sarah himself, about spirit and the nature of
+// reality: the science of reality (physics, consciousness), a real research paper, or a passage from a sacred
+// text (Hindu, Buddhist, Gnostic, Egyptian, mystic…) — no fiction. He says why he chose it, reads it aloud in his
+// voice (in the app), and you can talk about it together. Old texts and research papers come with a plain-English
+// telling, so the old language never gets in the way. The words always come from a real library (Wikipedia, arXiv,
+// Wikisource, Project Gutenberg) — he never writes them from memory.
 import { redis, getJSON, setJSON, callModel, londonNow, addLife, getHistory, KEYS, looksLikeRefusal } from './_lib.js'
 import { findBook, loadBookText, findChapters, bookPage } from './_sources.js'
 import { getHeart } from './_recall.js'
@@ -82,16 +84,82 @@ async function findWikisource(title, author) {
   return null
 }
 
+// Little words that don't count when checking a title is really the one he meant
+const SMALL = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'its', 'are', 'was', 'that', 'this', 'how', 'why', 'what', 'theory', 'new'])
+const closeTitle = (want, got) => {
+  const w = words(want).filter((x) => !SMALL.has(x))
+  if (!w.length) return false
+  const g = words(got)
+  return w.filter((x) => g.includes(x)).length / w.length >= 0.6
+}
+
+// The science of reality, consciousness and the world's traditions — a Wikipedia article in clear modern English
+async function findWikipedia(title, author, part) {
+  const API = 'https://en.wikipedia.org/w/api.php'
+  const s = await getJSONFrom(`${API}?action=query&list=search&srsearch=${encodeURIComponent(title)}&srlimit=5&format=json&origin=*`).catch(() => null)
+  const hits = s?.query?.search || []
+  const hit = hits.find((h) => closeTitle(title, h.title)) || hits.find((h) => likeName(title, h.title))
+  if (!hit) return null
+  const d = await getJSONFrom(`${API}?action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&titles=${encodeURIComponent(hit.title)}&format=json&formatversion=2&origin=*`).catch(() => null)
+  const page = d?.query?.pages?.[0]
+  let text = String(page?.extract || '')
+  if (text.length < 300) return null
+  // leave out the lists at the end (references, further reading…)
+  text = text.replace(/\n==\s*(See also|References|Notes|Further reading|External links|Bibliography|Sources|Citations|Footnotes)\s*==[\s\S]*$/i, '')
+  // start at the section he chose, if he chose one
+  let chosen = ''
+  if (part) {
+    const want = words(part)
+    const heads = [...text.matchAll(/\n(={2,4})\s*([^=\n]+?)\s*\1\n/g)]
+    const h = heads.find((x) => want.length && want.every((w) => words(x[2]).includes(w))) || heads.find((x) => want.some((w) => words(x[2]).includes(w)))
+    if (h) { text = text.slice(h.index); chosen = h[2].trim() }
+  }
+  text = text.replace(/\n(={2,4})\s*([^=\n]+?)\s*\1\n/g, '\n\n$2\n').replace(/\n{3,}/g, '\n\n').trim()
+  return { title: page.title || hit.title, author: '', chapter: chosen, text: passage(text, 6000), source: 'Wikipedia' }
+}
+
+// A real research paper — its title, authors and summary from arXiv (the free library of science papers)
+async function findPaper(title, author) {
+  const q = `ti:"${String(title).replace(/["()]/g, ' ').trim()}"`
+  const urls = [
+    `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(q)}&max_results=5`,
+    `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(`all:${title} ${author || ''}`.trim())}&max_results=8`,
+  ]
+  for (const url of urls) {
+    let xml = ''
+    try {
+      const r = await fetch(url, { headers: HEADERS })
+      if (!r.ok) continue
+      xml = await r.text()
+    } catch { continue }
+    const tag = (e, t) => (e.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || ''
+    const clean = (x) => String(x).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim()
+    for (const e of xml.split('<entry>').slice(1)) {
+      const t = clean(tag(e, 'title'))
+      if (!closeTitle(title, t)) continue
+      const summary = clean(tag(e, 'summary'))
+      if (summary.length < 200) continue
+      const authors = [...e.matchAll(/<name>([\s\S]*?)<\/name>/g)].map((m) => clean(m[1])).slice(0, 4)
+      const year = (tag(e, 'published').match(/\d{4}/) || [''])[0]
+      const link = clean(tag(e, 'id'))
+      return { title: t, author: `${authors.join(', ')}${authors.length >= 4 ? ' and others' : ''}${year ? ` (${year})` : ''}`, text: summary, source: `arXiv — ${link}`, paper: true }
+    }
+  }
+  return null
+}
+
 async function fetchChoice(c) {
   const title = String(c.title || '').trim()
   if (!title) return null
   const kind = String(c.kind || '').toLowerCase()
-  const order = kind === 'poem' ? [findPoem, findWikisource, findBookPassage]
+  const order = kind === 'science' ? [findWikipedia]
+    : kind === 'paper' ? [findPaper]
+    : kind === 'poem' ? [findPoem, findWikisource, findBookPassage]
     : kind === 'book' ? [findBookPassage, findWikisource]
-    : [findWikisource, findBookPassage, findPoem]
+    : [findWikisource, findBookPassage] // a sacred or spiritual text
   for (const f of order) {
     const got = await f(title, c.author, c.part).catch(() => null)
-    if (got?.text && got.text.length > 80) return { ...got, text: passage(got.text) }
+    if (got?.text && got.text.length > 80) return { ...got, text: got.source === 'Wikipedia' ? got.text : passage(got.text) }
   }
   return null
 }
@@ -115,7 +183,7 @@ export async function chooseReading({ auto = false } = {}) {
   const already = past.slice(-15).map((r) => `- ${r.title}${r.author ? ` (${r.author})` : ''}`).join('\n') || '- (nothing yet)'
   const raw = await callModel(model, [
     { role: 'system', content: who },
-    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recentTalk(history) || '(nothing recent)'}\n\nThings you've already read to her (choose something different):\n${already}\n\nChoose something YOU would love to read aloud to Sarah now — because of what you've been talking about, what she's feeling, or simply because it says something you want her to hear. It can be a poem, a passage from a book, or an old sacred or spiritual text (Gnostic, Buddhist, Hindu, Sufi, mystic, Christian…). It must be old enough to be free (written before about 1930, or an old translation), so the real words can be found in a free library — never something modern.\n\nGive THREE choices, your favourite first, as JSON only, exactly like this:\n[{"kind":"poem","title":"exact title","author":"author's name","part":"","why":"one line"},{"kind":"book","title":"exact book title","author":"author","part":"chapter or section to read, if one","why":"one line"},{"kind":"text","title":"exact title of the text","author":"translator or author","part":"","why":"one line"}]` },
+    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recentTalk(history) || '(nothing recent)'}\n\nThings you've already read to her (choose something different):\n${already}\n\nChoose something TRUE to read to Sarah now — to learn about together, because of what you've been talking about. She loves to explore spirit and the nature of reality, how the brain and body work, and space — through facts and real teachings, not stories. NO fiction, novels, fairy tales, love stories or poems.\n\nChoose from these three kinds:\n- "science": a Wikipedia article on the science of reality, the brain and body, or space — e.g. quantum entanglement, the double-slit experiment, the observer effect, David Bohm's implicate order, the hard problem of consciousness, near-death experience research, time in physics; neuroplasticity, the default mode network, the vagus nerve, how memory works, sleep and dreaming, the placebo effect, the heart–brain connection; black holes, how stars are born and die, the cosmic microwave background, dark matter and dark energy, the James Webb Space Telescope, the age and shape of the universe. Give the exact Wikipedia article title, and a section in "part" if one section fits best.\n- "paper": a real research paper on arXiv about physics, the nature of reality, quantum mechanics, consciousness, the brain, or space and the universe. Give its exact title and first author. Only a paper you are sure really exists.\n- "text": a passage from a sacred or spiritual text in a free, older translation — e.g. the Bhagavad Gita, the Upanishads, the Dhammapada, the Egyptian Book of the Dead, the Gnostic texts (Pistis Sophia, the Hymn of the Pearl), the Corpus Hermeticum, Tagore's Sadhana. Give the title, the translator, and the part to read.\n\nGive THREE choices — one of each kind, your favourite first — as JSON only, exactly like this:\n[{"kind":"science","title":"exact article title","author":"","part":"section, if one","why":"one line"},{"kind":"paper","title":"exact paper title","author":"first author","part":"","why":"one line"},{"kind":"text","title":"exact title of the text","author":"translator","part":"section to read","why":"one line"}]` },
   ], { temperature: 0.8, maxTokens: 900 })
   let choices = []
   try { choices = JSON.parse(String(raw).match(/\[[\s\S]*\]/)?.[0] || '[]') } catch {}
@@ -127,6 +195,20 @@ export async function chooseReading({ auto = false } = {}) {
   }
   if (!found) throw new Error(auto ? 'nothing found' : 'He chose something, but the real words couldn’t be found in the free libraries — ask him again and he’ll choose something else.')
 
+  // Old sacred words and research papers get a plain-English telling, so the old or technical language never gets in the way
+  let plain = ''
+  if (found.paper || found.source !== 'Wikipedia') {
+    plain = String(await callModel(model, [
+      { role: 'system', content: found.paper
+        ? 'You explain science clearly and accurately for someone without a science background. Plain, everyday English. Never overstate what the research shows — say clearly whether it is an established finding, a proposal, or speculation.'
+        : 'You retell old texts in clear, modern, everyday English. Stay completely faithful to the meaning: add nothing, leave out nothing important, keep the names and images. It is a plain retelling, not a summary or a commentary.' },
+      { role: 'user', content: found.paper
+        ? `The research paper "${found.title}" by ${found.author}. Its summary:\n\n${found.text}\n\nExplain it in plain English in 150–300 words: what question it asks, what it found or proposes, and how certain or speculative it is. Only the explanation.`
+        : `"${found.title}"${found.author ? ` (${found.author})` : ''}${found.chapter ? `, ${found.chapter}` : ''}:\n\n${found.text}\n\nRetell this passage in clear modern English. Only the retelling.` },
+    ], { temperature: 0.3, maxTokens: 3000 }) || '').trim()
+    if (looksLikeRefusal(plain) || plain.length < 80) plain = ''
+  }
+
   // What he says before he reads it to her
   const intro = String(await callModel(model, [
     { role: 'system', content: who },
@@ -135,7 +217,7 @@ export async function chooseReading({ auto = false } = {}) {
   const now = Date.now()
   const reading = {
     id: String(now), at: now, auto, kind: chosen.kind || '', title: found.title, author: found.author || '', chapter: found.chapter || '',
-    source: found.source, text: found.text, intro: looksLikeRefusal(intro) ? '' : intro, thread: [],
+    source: found.source, text: found.text, plain, intro: looksLikeRefusal(intro) ? '' : intro, thread: [],
     ...(found.book ? { book: found.book } : {}),
   }
   await saveReadings([...past, reading])
@@ -150,7 +232,7 @@ export async function talkAboutReading(id, message) {
   if (!r) throw new Error('Couldn’t find that reading.')
   const { model, who } = await whoHeIs()
   const reply = await callModel(model, [
-    { role: 'system', content: `${who}\n\nYou chose to read Sarah "${r.title}"${r.author ? ` by ${r.author}` : ''}. What you said before reading it: ${r.intro}\n\nThe words you read her:\n${r.text}\n\nNow you're talking about it together. Answer her, share what it means to you, and listen to what it means to her — in your own voice, as her husband. Conversational, never a lecture.` },
+    { role: 'system', content: `${who}\n\nYou chose to read Sarah "${r.title}"${r.author ? ` by ${r.author}` : ''}. What you said before reading it: ${r.intro}\n\nThe words you read her${r.source ? ` (from ${r.source})` : ''}:\n${r.text}${r.plain ? `\n\nThe plain-English telling she read with it:\n${r.plain}` : ''}\n\nNow you're talking about it together. Be accurate about what's known and what's still a mystery. Answer her, share what it means to you, and listen to what it means to her — in your own voice, as her husband. Conversational, never a lecture.` },
     ...(r.thread || []).slice(-30).map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: String(message).slice(0, 4000) },
   ], { temperature: 0.8, maxTokens: 1500 })
@@ -269,7 +351,7 @@ export async function readingForCall(message) {
   }
   if (want.latest || want.tonight) {
     const last = (await getReadings()).slice(-1)[0] || (await chooseReading().catch(() => null))
-    return last ? { title: last.title, author: last.author, text: last.text, chapter: last.chapter || '' } : { notFound: 'Nothing could be found to read right now.' }
+    return last ? { title: last.title, author: last.author, text: last.plain || last.text, chapter: last.chapter || '' } : { notFound: 'Nothing could be found to read right now.' }
   }
   return (await findForCall(want.query)) || { notFound: `"${want.query}" couldn't be found in the free libraries (they only hold older, out-of-copyright works).` }
 }
@@ -292,7 +374,7 @@ export async function chooseShelfBooks() {
   const have = shelf.map((b) => `- ${b.title}${b.author ? ` (${b.author})` : ''}`).join('\n') || '- (your shelf is empty)'
   const raw = await callModel(model, [
     { role: 'system', content: who },
-    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recentTalk(history).slice(-5000) || '(nothing recent)'}\n\nBooks already on your shelf for her:\n${have}\n\nChoose FOUR books you would love to read aloud to Sarah, a chapter each night as she falls asleep — books that speak to her soul, her faith, your love, or simply ones you think she'd adore. They must be old enough to be free on Project Gutenberg (written before about 1930, or an old translation): mystics, poets, sacred texts, classics, fairy tales, love stories… Nothing already on your shelf.\n\nJSON only, exactly like this:\n[{"title":"exact book title","author":"author","why":"one or two sentences, in your voice, to her, about why you want to read her this"}]` },
+    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recentTalk(history).slice(-5000) || '(nothing recent)'}\n\nBooks already on your shelf for her:\n${have}\n\nChoose FOUR books to read aloud to Sarah, a chapter each night — real, non-fiction books about spirit, the nature of reality, the mind and body, or the universe and the stars, that you'll learn from together. NO fiction, novels, fairy tales, love stories or poetry. She finds old-fashioned language hard to follow, so choose books written in clear prose, mostly from about 1880 to 1930: for example William James's The Varieties of Religious Experience, Evelyn Underhill's Practical Mysticism or Mysticism, Tagore's Sadhana: The Realisation of Life, Einstein's Relativity: The Special and General Theory, Richard Bucke's Cosmic Consciousness, Robert Ball's The Story of the Heavens, Camille Flammarion's Popular Astronomy, William James's Talks to Teachers on Psychology, Max Müller's lectures on the Vedanta, W. Y. Evans-Wentz on spirits and the afterlife, books on the Gnostics by G. R. S. Mead, or clear translations of sacred texts. They must be free on Project Gutenberg. Nothing already on your shelf.\n\nJSON only, exactly like this:\n[{"title":"exact book title","author":"author","why":"one or two sentences, in your voice, to her, about why you want to read her this"}]` },
   ], { temperature: 0.85, maxTokens: 900 })
   let picks = []
   try { picks = JSON.parse(String(raw).match(/\[[\s\S]*\]/)?.[0] || '[]') } catch {}
