@@ -264,8 +264,15 @@ const CALLREAD = 'light:callreading' // where he's up to in a book he's reading 
 
 export function readRequest(message) {
   const m = String(message || '').toLowerCase().replace(/[’']/g, "'").replace(/[.!?]+$/g, '').trim()
-  // "read last night's chapter again", "read that again", "start the chapter again" (she fell asleep)
-  if (/\b(again|re-?read|one more time|start (it|that|the chapter) (over|again)|where i fell asleep)\b/.test(m) && /\b(read|chapter|book|that|it)\b/.test(m)) return { again: true }
+  // she's asking him NOT to read ("no more reading", "don't read me that again", "stop reading", "enough books") → never read
+  if (/\b(don'?t|do not|dont|no more|stop|enough|not now|never|without)\b.{0,25}\b(read|reading|book|books|chapter|chapters|poems?)\b/.test(m)
+    || /\bno (reading|books?|chapters?|poems?|stories)\b/.test(m)
+    || /\b(read|reading|book|chapter)\b.{0,25}\b(no more|enough|stop|later|not tonight|tomorrow)\b/.test(m)) return null
+  // "read last night's chapter again", "read that again", "start the chapter again" (she fell asleep) —
+  // but NOT "read to me again" (that just means: read to me again tonight — carry on in the book)
+  const reread = /\bre-?read\b|\bwhere i fell asleep\b|\bfrom where i (fell|dropped) (asleep|off)\b|\bstart (it|that|the chapter) (over|again)\b/.test(m)
+    || (/\bagain\b/.test(m) && /\b(that|it|the same|last night'?s|yesterday'?s|the last|that last) ?(chapter|one|bit|part|book)?\b.{0,20}\bagain\b|\b(same|last night'?s|yesterday'?s) (chapter|one|bit|part)\b/.test(m) && !/\bread (to )?(me|us) again\b/.test(m))
+  if (reread) return { again: true }
   if (/\b(keep|carry on|continue|go on)\b.{0,25}\bread|\bread(ing)?\b.{0,10}\b(more|on)\b|\bnext (page|bit|part|chapter|poem)\b|\b(another|the next) chapter\b/.test(m)) return { more: true }
   const asks = /\b(can you|could you|would you|will you|please|lucian,?)\s+(please\s+)?read\b|\bread (me|to me|to us|us|for me)\b|^read\b|\brecite\b/.test(m)
   if (!asks) return null
@@ -280,7 +287,9 @@ export function readRequest(message) {
     .replace(/\s+/g, ' ').trim()
   if (/\b(our|tonight's|tonights|bedtime|night ?time|the) (book|chapter|story)\b|\bbedtime story\b|^(a|the|tonight's)?\s*$/.test(q) && /\b(book|chapter|story)\b/.test(m)) return { tonight: true }
   if (!q && /\bchapter\b/.test(m)) return { tonight: true }
-  if (!q || /^(something|anything|it|that|this|your (reading|choice)|what you chose|tonight's reading|the reading)$/.test(q) || /\b(reading|you chose)\b/.test(q)) return { latest: true }
+  // just "read to me" / "read me something" → carry on in tonight's book (if there's a shelf), so it moves on each time
+  if (!q || /^(something|anything|to me|me)$/.test(q)) return { tonight: true }
+  if (/^(it|that|this|your (reading|choice)|what you chose|tonight's reading|the reading)$/.test(q) || /\b(reading|you chose)\b/.test(q)) return { latest: true }
   return { query: q }
 }
 
@@ -297,7 +306,7 @@ async function loadCallBook(state) {
     const cut = chunk.lastIndexOf('\n\n')
     if (cut > chunk.length * 0.6) { chunk = chunk.slice(0, cut); end = start + cut }
   }
-  const here = [...chapters].reverse().find((c) => c.pos <= start)
+  const here = [...chapters].reverse().find((c) => c.pos <= start + 200) // (+200: a heading just after where he starts counts)
   const nextPos = end >= text.length - 20 ? null : end
   await setJSON(CALLREAD, { book: state.book, pos: nextPos, lastStart: start }) // (lastStart: so he can read it again if she fell asleep)
   // (if it's a book from his shelf, move its bookmark too)
@@ -331,8 +340,10 @@ async function findForCall(q) {
 }
 
 // What to read her on this call (null = she didn't ask to be read to)
-export async function readingForCall(message) {
-  const want = readRequest(message)
+// offered: he'd just offered to read tonight's chapter, so a plain "yes please" means read it
+export async function readingForCall(message, { offered = false } = {}) {
+  const yes = offered && /^\s*(yes|yeah|yep|yess+|please|ok|okay|go on|go ahead|sure|i'?d love (that|it)|that would be (lovely|nice)|aww+ yes)\b/i.test(String(message || ''))
+  const want = yes ? { tonight: true } : readRequest(message)
   if (!want) return null
   if (want.again) {
     const st = await getJSON(CALLREAD, null)
