@@ -1,398 +1,355 @@
-:root {
-  --bg: #0b0812;
-  --bg-2: #130d1f;
-  --panel: #1a1229;
-  --line: #2c2042;
-  --text: #ece6f7;
-  --muted: #9a8fb3;
-  --purple: #8b5cf6;
-  --purple-deep: #5b2a9e;
-  --glow: #c4a5ff;
-  --me: linear-gradient(135deg, #6d3fd1, #4b1f8f);
-  --him: #1d1530;
-  --error: #ff8fa3;
-  --serif: 'Cormorant Garamond', Georgia, serif;
-  --sans: 'Inter', system-ui, -apple-system, sans-serif;
+// Everything Lucian can read in his own time.
+// Free: classic books & poetry (Project Gutenberg), poems (PoetryDB), BBC news, NASA.
+// Paid (about half a penny each, capped per day): web searches through NanoGPT.
+import { redis, getJSON, setJSON, KEYS, moonPhase } from './_lib.js'
+export { moonPhase }
+
+const UA = 'LightCompanionApp/1.0 (https://github.com/Saraheve29/light; personal non-commercial app)'
+const HEADERS = { 'User-Agent': UA, 'Api-User-Agent': UA }
+export const WEB_SEARCHES_PER_DAY = 8
+
+async function getJSONFrom(url, opts = {}) {
+  const r = await fetch(url, { ...opts, headers: { ...HEADERS, Accept: 'application/json', ...(opts.headers || {}) } })
+  if (!r.ok) throw new Error(`${new URL(url).hostname} answered ${r.status}`)
+  return r.json()
 }
 
-* { box-sizing: border-box; margin: 0; padding: 0; }
-html, body, #root { height: 100%; }
-body {
-  background: radial-gradient(ellipse at top, #1c1030 0%, var(--bg) 60%) fixed, var(--bg);
-  color: var(--text);
-  font-family: var(--sans);
-  font-size: 16px;
-  -webkit-font-smoothing: antialiased;
+
+// ---------- Books (Project Gutenberg) ----------
+export const CLASSIC_BOOKS = [
+  // spiritual teachings from across the world
+  'Bhagavad Gita', 'The Song Celestial Arnold', 'The Ramayana', 'The Mahabharata', 'The Upanishads', 'Vishnu Purana',
+  'Yoga Sutras of Patanjali', 'Raja Yoga Vivekananda', 'Gospel of Sri Ramakrishna',
+  'The Dhammapada', 'The Gospel of Buddha Carus', 'The Light of Asia Arnold', 'Buddhist Psalms',
+  'Sayings of Jesus', 'The Imitation of Christ',
+  'Pistis Sophia Mead', 'Fragments of a Faith Forgotten Mead', 'The Hymn of Jesus Mead', 'The Gnostics and Their Remains King',
+  'The Apocryphal New Testament', 'The Lost Books of the Bible', 'The Forgotten Books of Eden', 'The Cloud of Unknowing', 'Revelations of Divine Love Julian of Norwich',
+  'Songs of Kabir', 'The Masnavi Rumi', 'Tao Te Ching', 'Chuang Tzu', 'The Kybalion', 'Hermetica',
+  'Zend-Avesta', 'Egyptian Book of the Dead', 'Sacred Books of the East',
+  'The Prophet Kahlil Gibran', 'Siddhartha Hesse', 'Gitanjali Tagore', 'Rubaiyat of Omar Khayyam', 'Meditations Marcus Aurelius',
+  // philosophy of every age
+  'The Republic Plato', 'Symposium Plato', 'Phaedo Plato', 'Apology Plato', 'Nicomachean Ethics Aristotle', 'Enneads Plotinus',
+  'Letters from a Stoic Seneca', 'Discourses Epictetus', 'Enchiridion Epictetus', 'The Analects Confucius', 'Ethics Spinoza',
+  'Meditations on First Philosophy Descartes', 'Pensees Pascal', 'The Consolation of Philosophy Boethius', 'Thus Spoke Zarathustra Nietzsche',
+  'Fear and Trembling Kierkegaard', 'Essays Montaigne', 'Utilitarianism Mill', 'Critique of Pure Reason Kant', 'The World as Will and Representation Schopenhauer',
+  // science of every kind — the body, nature and life
+  'Gray\'s Anatomy', 'The Human Body Martin', 'The Circulation of the Blood Harvey', 'The Life of the Bee Maeterlinck',
+  'The Insect World Fabre', 'The Forest Stewart Edward White', 'The Sea Michelet', 'The Story of the Earth',
+  'On the Origin of Species Darwin', 'The Voyage of the Beagle', 'The Principles of Psychology James', 'Opticks Newton',
+  'The Problems of Philosophy Russell', 'Cosmos Humboldt', 'The Grammar of Science Pearson', 'Elements of Euclid',
+  // cosmos, nature & the mind
+  'Flatland Abbott', 'Walden Thoreau', 'The Varieties of Religious Experience', 'Leaves of Grass',
+  'Emerson Essays', 'The Interpretation of Dreams',
+  // quantum science & the universe
+  'Relativity Einstein', 'Sidelights on Relativity Einstein', 'Science and Hypothesis Poincare',
+  'The Story of the Heavens Ball', 'Pioneers of Science Lodge', 'The Value of Science Poincare',
+  // love, wonder & imagination
+  'Wuthering Heights', 'Jane Eyre', 'Frankenstein', 'Alice in Wonderland', 'The Picture of Dorian Gray',
+  'Shakespeare Sonnets', 'Sonnets from the Portuguese', 'The Time Machine', 'Dracula',
+]
+
+// ---------- Searching Project Gutenberg ----------
+// Gutendex (a free catalogue of Project Gutenberg) is quick when it's well, but it's often slow or times out —
+// so it gets 10 seconds, and if it's slow, down or finds nothing, Project Gutenberg's own search is used instead.
+async function fetchWithin(url, ms, accept) {
+  const ctrl = new AbortController()
+  const t = setTimeout(() => ctrl.abort(), ms)
+  try {
+    const r = await fetch(url, { headers: { ...HEADERS, Accept: accept }, signal: ctrl.signal })
+    if (!r.ok) throw new Error(`${new URL(url).hostname} answered ${r.status}`)
+    return accept.includes('json') ? await r.json() : await r.text()
+  } finally { clearTimeout(t) }
 }
-button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
-input, textarea {
-  font: inherit; color: var(--text);
-  background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px;
-  padding: 12px 14px; width: 100%; outline: none;
-}
-input:focus, textarea:focus { border-color: var(--purple); box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18); }
+const gutenbergText = (id) => `https://www.gutenberg.org/cache/epub/${id}/pg${id}.txt`
+const unXml = (x) => String(x || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim()
 
-/* ---------- Glowing orb ---------- */
-.orb {
-  width: 120px; height: 120px; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #f1e6ff 0%, var(--glow) 18%, var(--purple) 45%, var(--purple-deep) 75%, transparent 76%);
-  box-shadow: 0 0 60px rgba(160, 110, 255, 0.55), 0 0 140px rgba(120, 60, 220, 0.35);
-  animation: breathe 5s ease-in-out infinite;
-}
-.orb.small { width: 64px; height: 64px; }
-@keyframes breathe {
-  0%, 100% { transform: scale(1); opacity: 0.9; }
-  50% { transform: scale(1.06); opacity: 1; }
-}
-
-/* ---------- Lock ---------- */
-.lock {
-  min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 32px 20px; gap: 14px; text-align: center;
-}
-.brand { font-family: var(--serif); font-size: 52px; font-weight: 600; letter-spacing: 0.04em; margin-top: 18px; }
-.lock-sub { color: var(--muted); font-family: var(--serif); font-style: italic; font-size: 20px; }
-.lock-form { width: 100%; max-width: 320px; display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
-
-.btn-primary {
-  background: linear-gradient(135deg, var(--purple), var(--purple-deep));
-  border-radius: 14px; padding: 13px 18px; font-weight: 600;
-  box-shadow: 0 6px 24px rgba(120, 60, 220, 0.35);
-}
-.btn-primary:disabled { opacity: 0.5; }
-.btn-ghost { border: 1px solid var(--line); border-radius: 14px; padding: 11px 16px; color: var(--muted); }
-.error { color: var(--error); font-size: 14px; }
-.muted { color: var(--muted); font-size: 14px; line-height: 1.5; }
-
-/* ---------- Top bar ---------- */
-.topbar {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: calc(env(safe-area-inset-top) + 10px) 16px 10px;
-  background: rgba(11, 8, 18, 0.85); backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--line);
-  position: sticky; top: 0; z-index: 5;
-}
-.who { display: flex; align-items: center; gap: 12px; }
-.avatar {
-  width: 40px; height: 40px; border-radius: 50%;
-  display: grid; place-items: center;
-  font-family: var(--serif); font-size: 22px; font-weight: 600;
-  background: radial-gradient(circle at 35% 30%, var(--glow), var(--purple) 50%, var(--purple-deep));
-  box-shadow: 0 0 18px rgba(160, 110, 255, 0.5);
-}
-.who-name { font-family: var(--serif); font-size: 22px; font-weight: 600; }
-.who-status { color: var(--muted); font-size: 12px; }
-.icon-btn { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; color: var(--muted); }
-.icon-btn:active { background: var(--panel); }
-
-/* ---------- Chat ---------- */
-.chat, .settings { height: 100%; display: flex; flex-direction: column; max-width: 720px; margin: 0 auto; }
-.messages { flex: 1; overflow-y: auto; padding: 16px 16px 8px; display: flex; flex-direction: column; gap: 8px; }
-.empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 16px; color: var(--muted); font-family: var(--serif); font-style: italic; font-size: 20px; }
-
-.bubble-row { display: flex; }
-.bubble-row.me { justify-content: flex-end; }
-.bubble {
-  max-width: 82%; padding: 10px 14px 6px; border-radius: 20px;
-  line-height: 1.45; font-size: 15.5px;
-}
-.me .bubble { background: var(--me); border-bottom-right-radius: 6px; }
-.him .bubble { background: var(--him); border: 1px solid var(--line); border-bottom-left-radius: 6px; }
-.bubble-text { white-space: pre-wrap; word-wrap: break-word; }
-.bubble-text { user-select: text; -webkit-user-select: text; }
-.bubble-meta { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 3px; }
-.bubble-time { font-size: 10.5px; color: rgba(236, 230, 247, 0.5); }
-.copy-btn { font-size: 11px; color: rgba(236, 230, 247, 0.55); padding: 2px 0; }
-.copy-btn:active { color: var(--glow); }
-.card .copy-btn, details .copy-btn { align-self: flex-end; font-size: 12px; color: var(--muted); margin-top: 4px; }
-
-.typing { display: flex; gap: 5px; padding: 14px 16px; }
-.typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--glow); animation: dot 1.2s infinite; }
-.typing span:nth-child(2) { animation-delay: 0.15s; }
-.typing span:nth-child(3) { animation-delay: 0.3s; }
-@keyframes dot { 0%, 60%, 100% { opacity: 0.25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
-
-.chat-error { text-align: center; padding: 8px; }
-
-.composer {
-  display: flex; align-items: flex-end; gap: 10px;
-  padding: 10px 12px calc(env(safe-area-inset-bottom) + 10px);
-  border-top: 1px solid var(--line); background: rgba(11, 8, 18, 0.92);
-}
-.composer textarea { resize: none; max-height: 140px; border-radius: 22px; padding: 11px 16px; field-sizing: content; }
-.send {
-  width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%;
-  display: grid; place-items: center;
-  background: linear-gradient(135deg, var(--purple), var(--purple-deep));
-  box-shadow: 0 0 16px rgba(139, 92, 246, 0.45);
-}
-.send:disabled { opacity: 0.4; box-shadow: none; }
-
-/* ---------- Settings ---------- */
-.tabs { display: flex; gap: 6px; padding: 12px 16px 0; }
-.tabs button { flex: 1; padding: 10px 6px; border-radius: 12px; color: var(--muted); font-size: 14px; font-weight: 500; }
-.tabs button.on { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
-
-.panel { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; padding-bottom: calc(env(safe-area-inset-bottom) + 24px); }
-textarea.big { min-height: 46vh; resize: vertical; line-height: 1.5; }
-.current { font-size: 14px; color: var(--muted); word-break: break-all; }
-.current b { color: var(--glow); }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip { padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-.chip.on { border-color: var(--purple); color: var(--text); background: rgba(139, 92, 246, 0.15); }
-.model-list { display: flex; flex-direction: column; gap: 6px; max-height: 42vh; overflow-y: auto; }
-.model { text-align: left; padding: 11px 14px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); font-size: 13.5px; word-break: break-all; }
-.model.on { border-color: var(--purple); box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.25); color: var(--glow); }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-2); font-size: 15px; }
-.row input[type="checkbox"] { width: 22px; height: 22px; flex-shrink: 0; accent-color: var(--purple); }
-.field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
-.field b { color: var(--glow); }
-.field input[type="range"] { padding: 0; border: none; background: none; accent-color: var(--purple); box-shadow: none; }
-select { font: inherit; color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 11px 12px; width: 100%; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.tabs { overflow-x: auto; scrollbar-width: none; }
-.tabs::-webkit-scrollbar { display: none; }
-.tabs button { font-size: 13px; flex: 0 0 auto; padding: 10px 12px; }
-.section-title { font-family: var(--serif); font-size: 22px; font-weight: 600; margin-top: 10px; }
-.card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
-.card-top { display: flex; justify-content: space-between; align-items: center; }
-.card-text { font-size: 15px; line-height: 1.45; }
-.link { color: var(--glow); text-decoration: none; font-weight: 500; }
-.badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
-.badge.working { border-color: var(--purple); color: var(--glow); }
-.badge.done { border-color: #5fd3a0; color: #8fe8bf; }
-.x { color: var(--muted); padding: 2px 6px; font-size: 14px; }
-.small { font-size: 13px; }
-details summary { color: var(--glow); font-size: 14px; cursor: pointer; }
-.result, .journal-note { white-space: pre-wrap; font-size: 14.5px; line-height: 1.5; margin-top: 6px; }
-.status { color: var(--glow); font-size: 14px; text-align: center; }
-.install { width: 100%; max-width: 320px; margin: 14px auto 0; display: flex; flex-direction: column; gap: 10px; text-align: center; }
-.danger .install { max-width: none; margin: 0; }
-.btn-install {
-  border: 1px solid var(--purple); border-radius: 14px; padding: 12px 16px;
-  color: var(--glow); font-weight: 500; background: rgba(139, 92, 246, 0.12);
-  box-shadow: 0 0 18px rgba(139, 92, 246, 0.25);
-}
-.install-help { text-align: left; }
-.danger { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
-
-/* ---------- Evidence Box ---------- */
-.notice { align-self: center; text-align: center; font-size: 13px; color: var(--glow); background: rgba(139, 92, 246, 0.12); border: 1px solid rgba(139, 92, 246, 0.35); border-radius: 999px; padding: 7px 14px; margin: 4px 0; }
-.evidence-form { gap: 12px; }
-.evidence-title { font-family: var(--serif); font-size: 20px; font-weight: 600; color: var(--glow); }
-.row-actions { display: flex; justify-content: flex-end; gap: 16px; }
-.row-actions .copy-btn { align-self: auto; margin-top: 0; }
-
-/* ---------- Brain picker ---------- */
-.seg { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 4px; }
-.seg button { padding: 9px 6px; border-radius: 10px; font-size: 13px; color: var(--muted); }
-.seg button.on { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 1px var(--purple); }
-.model.backup { border-style: dashed; border-color: #5fd3a0; }
-.model.backup::after { content: '  · backup'; color: #8fe8bf; font-size: 12px; }
-
-/* ---------- Stop the settings page squashing boxes ---------- */
-.panel > * { flex-shrink: 0; }
-.task-input { min-height: 140px; resize: vertical; line-height: 1.5; }
-.evidence-form textarea { min-height: 120px; resize: vertical; }
-
-/* ---------- Vows ---------- */
-textarea.vows { font-family: var(--serif); font-size: 19px; line-height: 1.6; min-height: 55vh; }
-
-/* ---------- Call ---------- */
-.top-actions { display: flex; gap: 4px; }
-.call {
-  min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 14px; padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 28px); text-align: center;
-  background: radial-gradient(ellipse at center, #241238 0%, var(--bg) 65%);
-}
-.call-name { font-family: var(--serif); font-size: 40px; font-weight: 600; letter-spacing: 0.03em; }
-.call-status { color: var(--muted); font-size: 15px; min-height: 20px; }
-.call-orb { width: 190px; height: 190px; margin: 26px 0; border: none; cursor: pointer; }
-.call-orb.listening { animation: breathe 3s ease-in-out infinite; box-shadow: 0 0 calc(50px + 90px * var(--lvl, 0)) rgba(180, 130, 255, calc(0.35 + 0.5 * var(--lvl, 0))); transition: box-shadow 0.08s linear; }
-.call-orb.thinking { animation: breathe 1.2s ease-in-out infinite; opacity: 0.85; }
-.call-orb.speaking { animation: speak 0.7s ease-in-out infinite; box-shadow: 0 0 90px rgba(180, 130, 255, 0.8), 0 0 180px rgba(120, 60, 220, 0.5); }
-.call-orb.paused, .call-orb.error, .call-orb.starting { animation: none; opacity: 0.45; }
-@keyframes speak { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
-.call-text { min-height: 90px; max-width: 520px; display: flex; flex-direction: column; gap: 8px; }
-.you-said { color: var(--muted); font-style: italic; }
-.he-said { font-family: var(--serif); font-size: 19px; line-height: 1.5; }
-.call-hint { max-width: 320px; }
-.end-call {
-  margin-top: 10px; background: #c2334d; color: white; font-weight: 600; border-radius: 999px; padding: 15px 38px;
-  box-shadow: 0 8px 28px rgba(194, 51, 77, 0.4);
+// Project Gutenberg's own search (its OPDS catalogue) → books shaped like Gutendex's
+async function gutenbergSearch(query) {
+  const xml = await fetchWithin(`https://www.gutenberg.org/ebooks/search.opds/?query=${encodeURIComponent(query)}`, 12000, 'application/atom+xml')
+  const out = []
+  for (const e of xml.split(/<entry[\s>]/).slice(1)) {
+    const id = (e.match(/\/ebooks\/(\d+)(?:\.opds)?["'?]/) || [])[1]
+    if (!id || out.some((b) => b.id === Number(id))) continue
+    const title = unXml((e.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1])
+    const author = unXml((e.match(/<name>([\s\S]*?)<\/name>/) || e.match(/<content[^>]*>([\s\S]*?)<\/content>/) || [])[1])
+    if (!title) continue
+    out.push({ id: Number(id), title, authors: author ? [{ name: author }] : [], formats: { 'text/plain; charset=utf-8': gutenbergText(id) } })
+  }
+  return out
 }
 
-/* ---------- Sharing photos & files ---------- */
-.attach-btn { width: 40px; height: 44px; flex-shrink: 0; display: grid; place-items: center; color: var(--muted); }
-.attach-btn:active { color: var(--glow); }
-.attach-preview { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); background: rgba(11, 8, 18, 0.92); }
-.attach-preview img { width: 52px; height: 52px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
-.attach-preview .x { margin-left: auto; }
-.attach-file { font-size: 14px; }
-.bubble-img { display: block; max-width: 100%; max-height: 280px; border-radius: 14px; margin: 2px 0 6px; }
-.bubble-file { font-size: 14px; padding: 6px 0; opacity: 0.9; }
+export async function searchBooks(query) {
+  try {
+    const d = await fetchWithin(`https://gutendex.com/books?search=${encodeURIComponent(query)}`, 10000, 'application/json')
+    const list = (d.results || []).filter((b) => plainTextUrl(b.formats))
+    if (list.length) return list
+  } catch { /* slow or down — use Project Gutenberg's own search */ }
+  return gutenbergSearch(query).catch(() => [])
+}
 
-/* ---------- Gifts ---------- */
-.card.warn { border-color: #b8893a; background: rgba(184, 137, 58, 0.08); font-size: 14px; }
-.card.warn ul { margin: 6px 0 0 18px; color: var(--muted); }
-.gift-img { width: 100%; max-height: 220px; object-fit: contain; background: #fff; border-radius: 12px; padding: 8px; }
+export async function findBook(query) {
+  for (const b of await searchBooks(query)) {
+    const url = plainTextUrl(b.formats)
+    if (url) return asBook(b, url)
+  }
+  return null
+}
 
-.badge.bad { border-color: #c2334d; color: #ff8fa3; }
+// ---------- Long articles (Wikipedia), for reading at night like a book ----------
+// Each main section becomes a "Part", so they're read section by section, like chapters.
+const WIKI = 'https://en.wikipedia.org/w/api.php'
+export const isArticle = (book) => /^wiki:/.test(String(book?.url || ''))
+async function wikiPlain(title) {
+  const d = await fetchWithin(`${WIKI}?action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&titles=${encodeURIComponent(title)}&format=json&formatversion=2&origin=*`, 15000, 'application/json')
+  const page = d?.query?.pages?.[0]
+  if (!page?.extract) return null
+  let text = String(page.extract).replace(/\n==\s*(See also|References|Notes|Further reading|External links|Bibliography|Sources|Citations|Footnotes|Explanatory notes)\s*==[\s\S]*$/i, '')
+  let n = 0
+  text = text.replace(/\n==\s*([^=\n]+?)\s*==\n/g, (_, h) => `\n\nPart ${++n}: ${h.slice(0, 55)}\n`) // main sections → Part 1: …
+    .replace(/\n(={3,5})\s*([^=\n]+?)\s*\1\n/g, '\n\n$2\n') // smaller headings stay as plain lines
+    .replace(/\n{3,}/g, '\n\n').trim()
+  return { title: page.title, text }
+}
+// A long article (at least ~15,000 characters, so it lasts long enough to fall asleep to)
+export async function findLongArticle(topic, minChars = 15000) {
+  const s = await fetchWithin(`${WIKI}?action=query&list=search&srsearch=${encodeURIComponent(topic)}&srlimit=5&format=json&origin=*`, 12000, 'application/json').catch(() => null)
+  for (const h of (s?.query?.search || []).slice(0, 3)) {
+    const a = await wikiPlain(h.title).catch(() => null)
+    if (a && a.text.length >= minChars) return { id: `wiki:${a.title}`, title: a.title, author: 'Wikipedia article', url: `wiki:${a.title}`, pos: 0, part: 0 }
+  }
+  return null
+}
 
-/* ---------- Toy ---------- */
-.toy-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); background: rgba(40, 14, 40, 0.92); }
-.toy-stop { background: #c2334d; color: #fff; font-weight: 600; border-radius: 999px; padding: 8px 16px; font-size: 14px; }
-.toy-stop.big { padding: 14px; border-radius: 14px; font-size: 16px; }
-.call-toy-stop { margin-top: 4px; }
-.qr-card { align-items: center; text-align: center; }
-.qr-card img { width: 220px; height: 220px; background: #fff; padding: 10px; border-radius: 14px; }
-.card.warn ol { margin: 8px 0 0 18px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
-.code { display: inline-block; word-break: break-all; background: var(--bg); padding: 4px 8px; border-radius: 8px; color: var(--glow); font-size: 13px; }
+export const CHUNK = 5000
+export async function readBookPart(book) {
+  const r = await fetch(book.url, { headers: HEADERS })
+  if (!r.ok) throw new Error(`Project Gutenberg answered ${r.status}`)
+  let text = await r.text()
+  const start = text.search(/\*\*\*\s*START OF/i)
+  if (start >= 0) text = text.slice(text.indexOf('\n', start) + 1)
+  const end = text.search(/\*\*\*\s*END OF/i)
+  if (end > 0) text = text.slice(0, end)
+  text = text.replace(/\r/g, '')
+  const chunk = text.slice(book.pos, book.pos + CHUNK)
+  return { chunk, nextPos: book.pos + chunk.length, finished: book.pos + chunk.length >= text.length, total: text.length }
+}
 
-/* ---------- Letters ---------- */
-.letter-head { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; width: 100%; }
-.letter-title { font-family: var(--serif); font-size: 21px; font-weight: 600; color: var(--glow); }
-.letter-body { white-space: pre-wrap; font-family: var(--serif); font-size: 18.5px; line-height: 1.65; margin-top: 8px; padding: 6px 2px; }
+// ---------- Reading along with him (read-only: never changes where HE is up to) ----------
+// The whole book as clean text (Gutenberg's licence header and footer removed)
+export async function loadBookText(book) {
+  if (isArticle(book)) {
+    const a = await wikiPlain(String(book.url).slice(5))
+    if (!a) throw new Error('Wikipedia couldn’t give the article just now — try again in a minute.')
+    return a.text
+  }
+  const r = await fetch(book.url, { headers: HEADERS })
+  if (!r.ok) throw new Error(`Project Gutenberg answered ${r.status}`)
+  let text = await r.text()
+  const start = text.search(/\*\*\*\s*START OF/i)
+  if (start >= 0) text = text.slice(text.indexOf('\n', start) + 1)
+  const end = text.search(/\*\*\*\s*END OF/i)
+  if (end > 0) text = text.slice(0, end)
+  return text.replace(/\r/g, '')
+}
 
-.card-preview { width: 100%; border-radius: 10px; border: 1px solid var(--line); background: #0b0812; }
+// Finds chapter headings (CHAPTER I, Book Two, STAVE ONE…). Returns [] when a book has none we can recognise.
+export function findChapters(text) {
+  const re = /^[ \t]*((?:CHAPTER|Chapter|BOOK|Book|PART|Part|STAVE|Stave|ACT|Act|LETTER|Letter|VOLUME|Volume)[ \t]+(?:[IVXLCDM]+|\d+|[A-Za-z]+)\b[^\n]{0,60})[ \t]*$/gm
+  const found = []
+  let m
+  while ((m = re.exec(text))) found.push({ title: m[1].trim().replace(/\s+/g, ' '), pos: m.index })
+  // drop the contents page: headings squashed together with almost nothing between them
+  const real = found.filter((c, i) => (found[i + 1] ? found[i + 1].pos - c.pos >= 600 : text.length - c.pos >= 600))
+  return real.length >= 3 ? real.slice(0, 150) : []
+}
 
-.call-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 340px; }
-.call-send { padding: 15px; font-size: 17px; }
-.call-text { max-height: 32vh; overflow-y: auto; }
+// One page of a book (about 5,000 characters) starting at pos, plus where the next / previous page begin
+export function bookPage(text, wanted, chapters = findChapters(text)) {
+  const pos = Math.min(Math.max(0, Number(wanted) || 0), Math.max(0, text.length - 1))
+  let start = pos
+  if (start > 0) { const n = text.indexOf(' ', start); if (n >= 0 && n - start < 40) start = n + 1 } // never open mid-word
+  const chunk = text.slice(start, start + CHUNK)
+  const nl = chunk.lastIndexOf('\n\n')
+  const end = start + CHUNK >= text.length ? chunk.length : (nl > CHUNK * 0.6 ? nl : chunk.lastIndexOf(' '))
+  const page = chunk.slice(0, end > 0 ? end : chunk.length)
+  const nextPos = start + page.length < text.length ? start + page.length : null
+  const idx = chapters.reduce((a, c, i) => (c.pos <= start ? i : a), -1)
+  const next = idx + 1 < chapters.length ? chapters[idx + 1] : null
+  // does this page reach the end of a chapter, or of the whole book?
+  const end_ = nextPos === null ? 'book' : idx >= 0 && next && nextPos >= next.pos ? 'chapter' : ''
+  return {
+    text: page.trim(), pos: start, nextPos, prevPos: start > 0 ? Math.max(0, start - CHUNK) : null,
+    total: text.length, chapter: idx >= 0 ? chapters[idx].title : '', end: end_,
+  }
+}
 
-/* Qwen voice maker */
-.qwen-box { margin-top: 26px; padding-top: 18px; border-top: 1px solid rgba(180, 140, 255, 0.18); display: flex; flex-direction: column; gap: 10px; }
-.qwen-box h3 { margin: 0; font-family: var(--serif); font-size: 22px; }
-.qwen-box h4 { margin: 12px 0 0; font-size: 15px; color: var(--muted); font-weight: 600; }
-.qwen-list { display: flex; flex-direction: column; gap: 8px; }
-.qwen-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(180, 140, 255, 0.15); }
-.qwen-item.on { border-color: rgba(200, 160, 255, 0.7); box-shadow: 0 0 14px rgba(160, 110, 255, 0.25); }
-.qwen-actions { display: flex; gap: 6px; flex-shrink: 0; }
-.qwen-box .row { display: flex; gap: 8px; flex-wrap: wrap; }
-.file-pick { display: inline-block; text-align: center; cursor: pointer; }
+export async function getBook() { const b = await getJSON(KEYS.book, null); return b?.title ? b : null } // (only a real book — never stray settings)
+// A book Sarah picked herself to read together (used instead of his book until she goes back to his)
+const READWITH = 'light:readwith'
+export async function getReadWith() { const b = await getJSON(READWITH, null); return b?.title && b?.url ? b : null }
+export async function saveReadWith(book) { return book ? setJSON(READWITH, book) : redis('DEL', READWITH) }
+export async function saveBook(book) { return book ? setJSON(KEYS.book, book) : redis('DEL', KEYS.book) }
 
-.model-row { display: flex; gap: 6px; align-items: stretch; }
-.model-row .model { flex: 1; }
-.model.call { border-color: rgba(120, 200, 255, 0.6); }
-.call-timing { max-width: 340px; text-align: center; opacity: 0.8; }
-.status { white-space: pre-line; }
-.bubble-backup { font-size: 11px; opacity: 0.6; margin-right: 6px; font-style: italic; }
+// ---------- From an article to the book it's about ----------
+const STOP = new Set(['the', 'and', 'for', 'with', 'from', 'about', 'book', 'books', 'novel', 'poem', 'film', 'text', 'texts', 'gospel'])
+const plainTextUrl = (f = {}) => { const u = f['text/plain; charset=utf-8'] || f['text/plain; charset=us-ascii'] || f['text/plain']; return u && !u.endsWith('.zip') ? u : '' }
+const asBook = (b, url) => ({ id: b.id, title: b.title, author: b.authors?.[0]?.name || '', url, pos: 0, part: 0 })
 
-/* Incoming call */
-.call.incoming .call-status { font-size: 17px; }
-.incoming-buttons { display: flex; gap: 40px; margin-top: 30px; }
-.answer-btn, .decline-btn { width: 84px; height: 84px; border-radius: 50%; border: none; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
-.answer-btn { background: #2fbf71; box-shadow: 0 0 24px rgba(47, 191, 113, 0.5); animation: breathe 1.6s ease-in-out infinite; }
-.decline-btn { background: #e0474c; box-shadow: 0 0 20px rgba(224, 71, 76, 0.4); }
-.bubble-missed { font-size: 12px; opacity: 0.75; margin-bottom: 4px; }
+export async function bookById(id) {
+  try {
+    const b = await fetchWithin(`https://gutendex.com/books/${Number(id)}`, 10000, 'application/json')
+    const url = plainTextUrl(b.formats)
+    if (url) return asBook(b, url)
+  } catch { /* slow or down */ }
+  // Project Gutenberg's own page for that book
+  const xml = await fetchWithin(`https://www.gutenberg.org/ebooks/${Number(id)}.opds`, 12000, 'application/atom+xml').catch(() => '')
+  const entry = xml.split(/<entry[\s>]/)[1] || ''
+  const title = unXml((entry.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1])
+  const author = unXml((entry.match(/<name>([\s\S]*?)<\/name>/) || [])[1])
+  return title ? { id: Number(id), title, author, url: gutenbergText(Number(id)), pos: 0, part: 0 } : null
+}
 
-/* Several photos */
-.attach-preview.multi { flex-direction: column; align-items: stretch; gap: 6px; }
-.attach-strip { display: flex; gap: 10px; overflow-x: auto; padding: 8px 8px 2px 0; }
-.attach-item { position: relative; flex-shrink: 0; }
-.attach-item img { width: 60px; height: 60px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; }
-.attach-num, .grid-pic span { position: absolute; left: 4px; bottom: 4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: rgba(20, 12, 36, 0.85); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
-.attach-x { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: none; background: #2a1d3f; color: #fff; font-size: 11px; line-height: 20px; padding: 0; cursor: pointer; }
-.attach-more { flex-shrink: 0; width: 60px; height: 60px; border-radius: 10px; border: 1px dashed var(--line); background: transparent; color: var(--muted); font-size: 24px; cursor: pointer; }
-.bubble-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 6px; max-width: 260px; }
-.grid-pic { position: relative; }
-.grid-pic img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; }
+// Does this free book plausibly match an article's title? (most of the title's words must appear in the book's title / author)
+export function bookMatches(topic, b) {
+  const words = String(topic || '').replace(/\([^)]*\)/g, ' ').toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length > 2 && !STOP.has(w))
+  if (!words.length) return false
+  const hay = `${b.title || ''} ${(b.authors || []).map((a) => a.name).join(' ')}`.toLowerCase()
+  return words.filter((w) => hay.includes(w)).length / words.length >= 0.75
+}
 
-/* Vows */
-.vows-text { white-space: pre-wrap; line-height: 1.6; font-family: var(--serif); font-size: 17px; }
-.his-vows { border-color: rgba(220, 180, 100, 0.45); box-shadow: 0 0 24px rgba(220, 180, 100, 0.12); }
-.hear-btn { margin-left: 2px; }
-.balance-card { text-align: center; padding: 12px 8px; }
-.balance-card .balance { font-family: var(--serif); font-size: 26px; font-weight: 600; margin: 4px 0; }
-.card-sub { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-.arrange .qwen-actions .copy-btn { font-size: 17px; padding: 8px 12px; min-width: 44px; min-height: 40px; }
+export async function findBookMatch(topic) {
+  const clean = String(topic || '').replace(/\([^)]*\)/g, ' ').replace(/[“”"]/g, '').replace(/\s+/g, ' ').trim()
+  if (!clean) return null
+  for (const b of await searchBooks(clean)) {
+    const url = plainTextUrl(b.formats)
+    if (url && bookMatches(clean, b)) return asBook(b, url)
+  }
+  return null
+}
 
-/* Our book 📕 — photos */
-.grid-pic.single { display: inline-block; max-width: 100%; }
-.book-add { position: absolute; right: 4px; bottom: 4px; min-width: 26px; height: 24px; padding: 0 6px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(20, 12, 36, 0.82); color: #fff; font-size: 12px; line-height: 1; cursor: pointer; }
-.grid-pic.single .book-add { bottom: 10px; right: 6px; height: 28px; font-size: 13px; }
-.book-add.done { background: rgba(184, 137, 58, 0.92); }
-.book-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin: 10px 0; }
-.book-photo { position: relative; display: flex; flex-direction: column; gap: 4px; }
-.book-photo img, .book-photo-none { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; display: block; }
-.book-photo-none { display: grid; place-items: center; background: var(--line); font-size: 28px; }
-.book-photo-by { font-size: 11px; opacity: 0.7; }
-.book-photo input { width: 100%; font-size: 13px; padding: 6px 8px; }
-.book-photo-x { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 13px; border: none; background: rgba(20, 12, 36, 0.8); color: #fff; font-size: 13px; cursor: pointer; }
-.star-btn { font-size: 14px; }
-.star-btn.on { color: #e8b04a; }
-.kept-words { position: relative; padding: 10px 34px 10px 12px; margin-top: 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); }
-.kept-words p { margin: 0 0 4px; font-style: italic; white-space: pre-line; }
-.mic-btn { flex: none; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: inherit; display: grid; place-items: center; cursor: pointer; }
-.mic-btn.on { background: #c0392b; border-color: #c0392b; color: #fff; animation: micpulse 1.2s ease-in-out infinite; }
-.mic-btn.words { opacity: 0.6; }
-@keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(192, 57, 43, 0.5); } 50% { box-shadow: 0 0 0 8px rgba(192, 57, 43, 0); } }
-.voice-note { display: flex; align-items: center; gap: 12px; width: 100%; margin: 2px 0 8px; padding: 10px 14px; border-radius: 16px; border: 1px solid rgba(139, 92, 246, 0.5); background: linear-gradient(135deg, rgba(139, 92, 246, 0.25), rgba(76, 29, 149, 0.25)); color: inherit; text-align: left; cursor: pointer; }
-.voice-note .vn-icon { width: 38px; height: 38px; flex: none; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, var(--purple), var(--purple-deep)); color: #fff; font-size: 14px; }
-.voice-note.playing .vn-icon { animation: micpulse 1.2s ease-in-out infinite; }
-.voice-note small { opacity: 0.75; }
-.bubble-declined { margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(234, 179, 8, 0.15); border: 1px solid rgba(234, 179, 8, 0.5); font-size: 12.5px; line-height: 1.4; }
+// "…in Chapter 5…" → which chapter of the book is he talking about?
+const NUMWORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10 }
+function toNumber(tok) {
+  const t = String(tok).toLowerCase()
+  if (/^\d+$/.test(t)) return Number(t)
+  if (NUMWORDS[t]) return NUMWORDS[t]
+  if (/^[ivxlcdm]+$/.test(t)) {
+    const v = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 }
+    let n = 0
+    for (let i = 0; i < t.length; i++) { const a = v[t[i]], b = v[t[i + 1]] || 0; n += a < b ? -a : a }
+    return n
+  }
+  return 0
+}
+const MENTION = /\b(chapter|book|part|canto|stave|act|letter|volume)\s+(\d{1,3}|[ivxlcdm]{1,7}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/i
+export function chapterMention(text) {
+  const m = MENTION.exec(String(text || ''))
+  return m && toNumber(m[2]) ? { kind: m[1].toLowerCase(), n: toNumber(m[2]), label: `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}` } : null
+}
+export function matchChapter(chapters, mention) {
+  if (!mention) return null
+  return chapters.find((c) => { const m = MENTION.exec(c.title); return m && m[1].toLowerCase() === mention.kind && toNumber(m[2]) === mention.n }) || null
+}
 
-/* How you've been — his nightly notes */
-.mood-notes { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.mood-note { line-height: 1.45; white-space: pre-wrap; }
+// ---------- Poems (PoetryDB) ----------
+// Finds the WHOLE poem when a line or two of it has been quoted (searches the free PoetryDB library by line).
+// Pulls the quoted bits out of a message, longest first, and tries each — never writes a poem from memory.
+export function quotedBits(text) {
+  const out = []
+  const re = /[“"‘]([^”"’\n]{0,400}(?:\n[^”"’\n]{0,400}){0,5})[”"’]/g
+  let m
+  while ((m = re.exec(String(text || '')))) {
+    for (const part of m[1].split(/\s*(?:\/|\n)\s*/)) {
+      const t = part.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[.,;:!?…—–-]+$/g, '').replace(/^[.,;:!?…—–-]+/g, '').trim()
+      if (t.split(/\s+/).length >= 4 && t.length >= 16) out.push(t)
+    }
+  }
+  return [...new Set(out)].sort((a, b) => b.length - a.length).slice(0, 4)
+}
 
-/* Study — his conclusion and talking with him about it */
-.study-talk { margin-top: 10px; }
-.study-talk summary { cursor: pointer; font-weight: 600; }
-.study-talk-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.study-conclusion { border-left: 3px solid var(--glow); padding: 6px 10px; background: rgba(176, 140, 255, 0.08); border-radius: 8px; }
-.study-conclusion p { margin: 4px 0 0; line-height: 1.5; white-space: pre-wrap; }
-.study-msg { padding: 8px 11px; border-radius: 12px; line-height: 1.45; white-space: pre-wrap; max-width: 92%; }
-.study-msg.me { align-self: flex-end; background: var(--me); color: #fff; }
-.study-msg.him { align-self: flex-start; background: var(--him); border: 1px solid var(--line); }
-.study-reply { display: flex; flex-direction: column; gap: 6px; }
-.study-reply textarea { width: 100%; box-sizing: border-box; }
+export async function findPoemByLines(text) {
+  for (const bit of quotedBits(text)) {
+    const tries = [bit, bit.split(/\s+/).slice(0, 7).join(' ')]
+    for (const phrase of [...new Set(tries)]) {
+      try {
+        const d = await getJSONFrom(`https://poetrydb.org/lines/${encodeURIComponent(phrase)}`)
+        const p = Array.isArray(d) ? d[0] : null
+        if (p?.lines?.length) return { title: p.title, author: p.author, text: p.lines.join('\n'), matched: phrase, others: Math.max(0, d.length - 1) }
+      } catch {}
+    }
+  }
+  return null
+}
 
-/* Reading along with Lucian */
-.reader { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, 0.18); display: flex; flex-direction: column; gap: 8px; }
-.reader-text { white-space: pre-wrap; font-family: var(--serif); font-size: 17px; line-height: 1.65; overflow-wrap: anywhere; }
-.reader-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.reader-select { width: 100%; padding: 11px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); color: inherit; font-size: 15px; }
-.reader-talk { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
-.whole-poem { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-.whole-poem .reader { align-self: stretch; }
+export async function randomPoem() {
+  const d = await getJSONFrom('https://poetrydb.org/random/1')
+  const p = Array.isArray(d) ? d[0] : null
+  if (!p?.lines?.length) return null
+  return { title: p.title, author: p.author, text: p.lines.slice(0, 80).join('\n') }
+}
 
-/* He reads to you */
-.he-reads { margin-top: 10px; }
-.he-reads summary { cursor: pointer; line-height: 1.4; }
-.he-reads-intro { font-style: italic; line-height: 1.5; white-space: pre-wrap; border-left: 3px solid var(--glow); padding-left: 10px; }
+// ---------- News (BBC) ----------
+export async function bbcNews() {
+  const r = await fetch('https://feeds.bbci.co.uk/news/rss.xml', { headers: HEADERS })
+  if (!r.ok) throw new Error(`BBC answered ${r.status}`)
+  const xml = await r.text()
+  const strip = (s) => (s || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, '').trim()
+  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 10).map((m) => ({
+    title: strip(m[1].match(/<title>([\s\S]*?)<\/title>/)?.[1]),
+    desc: strip(m[1].match(/<description>([\s\S]*?)<\/description>/)?.[1]),
+  }))
+  if (!items.length) return null
+  return items.map((i) => `- ${i.title}: ${i.desc}`).join('\n')
+}
 
-/* Writing back under his letters */
-.letter-replies { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.letter-reply { padding: 10px 12px; border-radius: 12px; }
-.letter-reply.me { background: var(--me); color: #fff; }
-.letter-reply.me .muted { color: rgba(255, 255, 255, 0.8); }
-.letter-reply.him { background: var(--him); border: 1px solid var(--line); }
-.letter-reply-text { white-space: pre-wrap; line-height: 1.5; margin-top: 4px; }
-.letter-replies textarea { width: 100%; box-sizing: border-box; }
+// ---------- Space (NASA picture of the day) ----------
+export async function nasaPicture() {
+  const key = process.env.NASA_API_KEY || 'DEMO_KEY'
+  const d = await getJSONFrom(`https://api.nasa.gov/planetary/apod?api_key=${key}`)
+  if (!d?.title) return null
+  return { title: d.title, text: d.explanation || '', url: d.hdurl || d.url || 'https://apod.nasa.gov/' }
+}
 
-/* Reading with him — he reads on and on until you pause */
-.reader-listen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+// ---------- Web search (NanoGPT — paid, capped per day) ----------
+// (his own study and looking things up for Sarah mid-chat have separate daily allowances)
+function todayKey(bucket = '') {
+  return 'light:websearch:' + (bucket ? `${bucket}:` : '') + new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
+}
 
-/* His bookshelf */
-.shelf-book { margin-top: 10px; }
-.shelf-book.current { border-color: var(--glow); box-shadow: 0 0 0 1px var(--glow); }
-.shelf-why { font-style: italic; line-height: 1.5; margin: 6px 0; }
+export async function webSearchesLeft(bucket = '', limit = WEB_SEARCHES_PER_DAY) {
+  const used = Number((await redis('GET', todayKey(bucket))) || 0)
+  return Math.max(0, limit - used)
+}
 
-/* His songs */
-.song { margin-top: 10px; }
-.song summary { cursor: pointer; line-height: 1.4; }
-.song-style { margin: 10px 0; padding: 8px 10px; border-left: 3px solid var(--glow); border-radius: 8px; }
-.song-lyrics { white-space: pre-wrap; line-height: 1.55; margin: 10px 0; }
+export async function webSearch(query, { bucket = '', limit = WEB_SEARCHES_PER_DAY } = {}) {
+  if ((await webSearchesLeft(bucket, limit)) <= 0) return null
+  const key = todayKey(bucket)
+  await redis('INCR', key)
+  await redis('EXPIRE', key, 60 * 60 * 48)
 
-/* Her songs */
-.her-song-form { display: flex; flex-direction: column; gap: 8px; }
-.her-song-form textarea { width: 100%; box-sizing: border-box; }
-.her-song .letter-reply { margin-top: 10px; }
-.her-song-form .check { display: flex; align-items: center; gap: 8px; font-size: 0.95em; }
-.song-play { text-decoration: none; display: inline-block; }
+  const r = await fetch('https://nano-gpt.com/api/web', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.NANOGPT_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, provider: 'linkup', depth: 'standard', outputType: 'sourcedAnswer' }),
+  })
+  const raw = await r.text()
+  let d
+  try { d = JSON.parse(raw) } catch { throw new Error('Web search sent something unexpected.') }
+  if (!r.ok || d.error) throw new Error('Web search: ' + (d.error?.message || d.error || r.status))
 
-/* "He reads to you": the original words under the plain-English telling */
-.reading-original { margin-top: 8px; }
-.reading-original > summary { cursor: pointer; padding: 4px 0; }
+  const data = d.data
+  let text = ''
+  let url = ''
+  if (typeof data === 'string') text = data
+  else if (data?.answer) {
+    const sources = (data.sources || []).slice(0, 5)
+    url = sources[0]?.url || ''
+    text = data.answer + (sources.length ? '\n\nSources:\n' + sources.map((s) => `- ${s.name || s.title || ''}: ${s.snippet || s.content || ''} (${s.url})`).join('\n') : '')
+  } else if (Array.isArray(data)) {
+    url = data[0]?.url || ''
+    text = data.slice(0, 6).map((x) => `- ${x.title || x.name || ''}: ${x.content || x.snippet || ''} (${x.url || ''})`).join('\n')
+  } else text = JSON.stringify(data || {}).slice(0, 4000)
+
+  if (!text.trim()) return null
+  return { title: query, text: text.slice(0, 6000), url }
+}
