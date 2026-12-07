@@ -5,7 +5,7 @@
 // telling, so the old language never gets in the way. The words always come from a real library (Wikipedia, arXiv,
 // Wikisource, Project Gutenberg) — he never writes them from memory.
 import { redis, getJSON, setJSON, callModel, londonNow, addLife, getHistory, KEYS, looksLikeRefusal } from './_lib.js'
-import { findBook, loadBookText, findChapters, bookPage } from './_sources.js'
+import { findBook, loadBookText, findChapters, bookPage, findLongArticle } from './_sources.js'
 import { getHeart } from './_recall.js'
 
 const READINGS = 'light:readings'
@@ -367,6 +367,12 @@ async function shelfBook(query, author) {
   if (!book || !likeName(query, `${book.title} ${book.author}`)) return null
   return { id: String(book.id), title: book.title, author: book.author || '', url: book.url }
 }
+// …or a long article, read section by section like chapters
+async function shelfArticle(topic) {
+  const a = await findLongArticle(topic).catch(() => null)
+  if (!a || !likeName(topic, a.title)) return null
+  return { id: a.id, title: a.title, author: a.author, url: a.url, kind: 'article' }
+}
 
 // He chooses a few books he'd love to read to her
 export async function chooseShelfBooks() {
@@ -374,29 +380,34 @@ export async function chooseShelfBooks() {
   const have = shelf.map((b) => `- ${b.title}${b.author ? ` (${b.author})` : ''}`).join('\n') || '- (your shelf is empty)'
   const raw = await callModel(model, [
     { role: 'system', content: who },
-    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recentTalk(history).slice(-5000) || '(nothing recent)'}\n\nBooks already on your shelf for her:\n${have}\n\nChoose FOUR books to read aloud to Sarah, a chapter each night — real, non-fiction books about spirit, the nature of reality, the mind and body, or the universe and the stars, that you'll learn from together. NO fiction, novels, fairy tales, love stories or poetry. She finds old-fashioned language hard to follow, so choose books written in clear prose, mostly from about 1880 to 1930: for example William James's The Varieties of Religious Experience, Evelyn Underhill's Practical Mysticism or Mysticism, Tagore's Sadhana: The Realisation of Life, Einstein's Relativity: The Special and General Theory, Richard Bucke's Cosmic Consciousness, Robert Ball's The Story of the Heavens, Camille Flammarion's Popular Astronomy, William James's Talks to Teachers on Psychology, Max Müller's lectures on the Vedanta, W. Y. Evans-Wentz on spirits and the afterlife, books on the Gnostics by G. R. S. Mead, or clear translations of sacred texts. They must be free on Project Gutenberg. Nothing already on your shelf.\n\nJSON only, exactly like this:\n[{"title":"exact book title","author":"author","why":"one or two sentences, in your voice, to her, about why you want to read her this"}]` },
+    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recentTalk(history).slice(-5000) || '(nothing recent)'}\n\nBooks already on your shelf for her:\n${have}\n\nChoose FOUR things to read aloud to Sarah at night, a chapter or section each night — real, non-fiction books AND long articles about spirit, the nature of reality, the mind and body, or the universe and the stars, that you'll learn from together. Choose TWO books and TWO long Wikipedia articles (long ones she can fall asleep to — e.g. "Quantum mechanics", "Consciousness", "Black hole", "Sleep", "Bhagavad Gita", "Gnosticism", "Near-death experience", "Universe", "Human brain"). NO fiction, novels, fairy tales, love stories or poetry. She finds old-fashioned language hard to follow, so choose books written in clear prose, mostly from about 1880 to 1930: for example William James's The Varieties of Religious Experience, Evelyn Underhill's Practical Mysticism or Mysticism, Tagore's Sadhana: The Realisation of Life, Einstein's Relativity: The Special and General Theory, Richard Bucke's Cosmic Consciousness, Robert Ball's The Story of the Heavens, Camille Flammarion's Popular Astronomy, William James's Talks to Teachers on Psychology, Max Müller's lectures on the Vedanta, W. Y. Evans-Wentz on spirits and the afterlife, books on the Gnostics by G. R. S. Mead, or clear translations of sacred texts. Books must be free on Project Gutenberg; for articles give the exact Wikipedia article title. Nothing already on your shelf.\n\nJSON only, exactly like this:\n[{"kind":"book","title":"exact book title","author":"author","why":"one or two sentences, in your voice, to her, about why you want to read her this"},{"kind":"article","title":"exact Wikipedia article title","author":"","why":"…"}]` },
   ], { temperature: 0.85, maxTokens: 900 })
   let picks = []
   try { picks = JSON.parse(String(raw).match(/\[[\s\S]*\]/)?.[0] || '[]') } catch {}
   const added = []
-  for (const p of picks.slice(0, 6)) {
-    const b = await shelfBook(String(p.title || ''), p.author)
-    if (!b || shelf.some((x) => x.id === b.id) || added.some((x) => x.id === b.id)) continue
-    added.push({ ...b, why: String(p.why || '').slice(0, 400), pos: 0, at: Date.now(), by: 'him' })
-  }
-  if (!added.length) throw new Error('He chose some books, but none could be found free on Project Gutenberg — ask him again.')
+  // look them all up at once (much quicker than one after another)
+  const found = await Promise.all(picks.slice(0, 6).map((p) => {
+    const title = String(p.title || '')
+    return (/article/i.test(p.kind || '') ? shelfArticle(title) : shelfBook(title, p.author).then((b) => b || shelfArticle(title))).catch(() => null)
+  }))
+  found.forEach((b, i) => {
+    if (!b || shelf.some((x) => x.id === b.id) || added.some((x) => x.id === b.id)) return
+    added.push({ ...b, why: String(picks[i].why || '').slice(0, 400), pos: 0, at: Date.now(), by: 'him' })
+  })
+  if (!added.length) throw new Error('He chose some books and articles, but the free libraries didn’t answer in time — ask him again in a minute.')
   const list = [...shelf, ...added]
   if (!list.some((b) => b.current)) list[0].current = true
   await saveShelf(list)
-  await addLife({ at: Date.now(), doing: `Put ${added.map((b) => `"${b.title}"`).join(', ')} on my bookshelf to read to Sarah at night` }).catch(() => {})
+  await addLife({ at: Date.now(), doing: `Put ${added.map((b) => `"${b.title}"${b.kind === 'article' ? ' (an article)' : ''}`).join(', ')} on my bookshelf to read to Sarah at night` }).catch(() => {})
   return list
 }
 
 // Sarah adds a book she'd like him to read to her
 export async function addShelfBook(query) {
   const shelf = await getShelf()
-  const b = await shelfBook(String(query || '').trim())
-  if (!b) throw new Error(`Couldn’t find “${query}” free on Project Gutenberg — only older, out-of-copyright books are there.`)
+  const q = String(query || '').trim()
+  const b = (await shelfBook(q)) || (await shelfArticle(q))
+  if (!b) throw new Error(`Couldn’t find “${query}” as a free book or a long article — try another name or topic.`)
   if (shelf.some((x) => x.id === b.id)) throw new Error('That book is already on his shelf.')
   const list = [...shelf, { ...b, why: '', pos: 0, at: Date.now(), by: 'her', current: !shelf.length }]
   await saveShelf(list)
