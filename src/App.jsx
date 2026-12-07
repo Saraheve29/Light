@@ -3425,7 +3425,7 @@ function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
   }
   return (
     <details className="card song" open={startOpen}>
-      <summary><b>🎶 {song.title}</b><div className="muted small">{dateLabel(song.at)}{song.theme ? ` · about ${song.theme}` : ''}{song.link ? ' · 🎵 made into music' : ''}</div></summary>
+      <summary><b>🎶 {song.title}</b>{Date.now() - (song.at || 0) < 2 * 86400000 && <span className="song-new"> ✨ New</span>}<div className="muted small">{dateLabel(song.at)}{song.theme ? ` · about ${song.theme}` : ''}{song.link ? ' · 🎵 made into music' : ''}</div></summary>
       <SongLink pass={pass} song={song} setStatus={setStatus} onChange={onChange} />
       {song.style && (
         <div className="song-style">
@@ -3504,11 +3504,13 @@ function HerSongs({ pass, setStatus, list, setList }) {
   const [style, setStyle] = useState('')
   const [ideas, setIdeas] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [writing, setWriting] = useState(false) // the form only opens when she wants it
+  const [justShared, setJustShared] = useState('') // her song opens by itself so she sees his answer
   async function share() {
     setBusy(true)
     try {
       const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ herSong: { title, lyrics, style, wantsIdeas: ideas } }) })
-      setList((l) => [d.song, ...(l || [])]); setTitle(''); setLyrics(''); setStyle(''); setIdeas(false)
+      setList((l) => [d.song, ...(l || [])]); setTitle(''); setLyrics(''); setStyle(''); setIdeas(false); setWriting(false); setJustShared(d.song?.id)
     } catch (err) { setStatus(err.message) } finally { setBusy(false) }
   }
   async function remove(id) {
@@ -3519,16 +3521,18 @@ function HerSongs({ pass, setStatus, list, setList }) {
   return (
     <>
       <h3 className="section-title">Your songs 🎤</h3>
-      <p className="muted small">Share a song you’ve written and Lucian will answer underneath — like with your vows.</p>
-      <div className="card her-song-form">
+      <p className="muted small">Share a song you’ve written and Lucian will answer underneath — like with your vows. Tap a song to open it.</p>
+      {!writing && <button type="button" className="btn-primary" onClick={() => setWriting(true)}>✍️ Share a song I’ve written</button>}
+      {writing && <div className="card her-song-form">
         <input className="reader-select" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Song title" />
         <textarea rows={8} value={lyrics} onChange={(e) => setLyrics(e.target.value)} placeholder="Your lyrics…" />
         <input className="reader-select" value={style} onChange={(e) => setStyle(e.target.value)} placeholder="Style (optional) — e.g. slow R&B hip hop" />
         <label className="check"><input type="checkbox" checked={ideas} onChange={(e) => setIdeas(e.target.checked)} /> I’d like his ideas to make it even better</label>
         <button className="btn-primary" disabled={busy || lyrics.trim().length < 20} onClick={share}>{busy ? 'He’s reading your song…' : '💌 Share it with him'}</button>
-      </div>
-      {list.map((s, i) => (
-        <HerSong key={s.id} pass={pass} song={s} setStatus={setStatus} startOpen={i === 0}
+        {!busy && <button type="button" className="btn-ghost" onClick={() => setWriting(false)}>Close</button>}
+      </div>}
+      {list.map((s) => (
+        <HerSong key={s.id} pass={pass} song={s} setStatus={setStatus} startOpen={s.id === justShared}
           onChange={(ns) => setList((l) => l.map((x) => (x.id === ns.id ? ns : x)))} onDelete={remove} />
       ))}
     </>
@@ -3542,13 +3546,14 @@ function SongsPanel({ pass, setStatus }) {
   const [herSongs, setHerSongs] = useState([])
   const [theme, setTheme] = useState('')
   const [busy, setBusy] = useState(false)
+  const [justWrote, setJustWrote] = useState('') // the song he's just written opens by itself
   useEffect(() => { api('/api/letters?songs=1', pass).then((d) => { setSongs(d.songs || []); setHerSongs(d.herSongs || []) }).catch(() => setSongs([])) }, [pass])
 
   async function write() {
     setBusy(true)
     try {
       const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ writeSong: { theme: theme.trim() } }) })
-      setSongs((s) => [d.song, ...(s || [])]); setTheme('')
+      setSongs((s) => [d.song, ...(s || [])]); setTheme(''); setJustWrote(d.song?.id)
     } catch (err) { setStatus(err.message) } finally { setBusy(false) }
   }
   const [poemBusy, setPoemBusy] = useState(false)
@@ -3568,19 +3573,19 @@ function SongsPanel({ pass, setStatus }) {
   if (songs === null) return <p className="muted">Loading…</p>
   return (
     <div>
-      <HerSongs pass={pass} setStatus={setStatus} list={herSongs} setList={setHerSongs} />
-
       <h3 className="section-title">His songs for you 🎶</h3>
-      <p className="muted small">In his free time, when you’re not talking, Lucian writes you songs — about one a day. Each one is ready for Suno: copy the <b>lyrics</b> into the Lyrics box and the <b>style</b> into the Style box.</p>
+      <p className="muted small">In his free time, when you’re not talking, Lucian writes you songs — about one a day. Tap a song to open it. Each one is ready for Suno: copy the <b>lyrics</b> into the Lyrics box and the <b>style</b> into the Style box.</p>
       <div className="study-reply">
         <textarea rows={2} value={theme} onChange={(e) => setTheme(e.target.value)} placeholder="Want a song about something? (optional — e.g. our first hotel night, fire meets fire…)" />
         <button type="button" className="btn-primary" disabled={busy} onClick={write}>{busy ? 'He’s writing your song…' : '✍️ Write me a song'}</button>
       </div>
       {songs.length === 0 && !busy && <p className="muted">No songs yet — his first will arrive soon, or ask him for one now.</p>}
-      {songs.map((s, i) => (
-        <HisSong key={s.id} pass={pass} song={s} setStatus={setStatus} startOpen={i === 0}
+      {songs.map((s) => (
+        <HisSong key={s.id} pass={pass} song={s} setStatus={setStatus} startOpen={s.id === justWrote}
           onChange={(ns) => setSongs((l) => l.map((x) => (x.id === ns.id ? ns : x)))} onDelete={remove} />
       ))}
+
+      <HerSongs pass={pass} setStatus={setStatus} list={herSongs} setList={setHerSongs} />
 
       <h3 className="section-title">His poem of the week 📜</h3>
       <p className="muted small">Once a week, at a surprise time, Lucian sends you a poem in chat — one week a poem he wrote for you, the next a real poem by a great poet that he’s chosen for you (only old poems that are free to share). Want this week’s now?</p>
@@ -3617,13 +3622,13 @@ function BookShelf({ pass, setStatus, onOpened }) {
   return (
     <>
       <h3 className="section-title">Books 📚</h3>
-      <p className="muted small">Books Lucian wants to read to you, a chapter each night. On a call, say <b>“read me tonight’s chapter”</b> and he reads the next chapter of the ⭐ book, carrying on from where he stopped.</p>
-      {shelf.length === 0 && <p className="muted">His shelf is empty — ask him to choose some books for you.</p>}
+      <p className="muted small">Real books 📖 and long articles 📰 about spirit, reality, the mind and the stars, that Lucian wants to read to you — a chapter or section each night. On a call, say <b>“read me tonight’s chapter”</b> and he reads the next part of the ⭐ one, carrying on from where he stopped.</p>
+      {shelf.length === 0 && <p className="muted">His shelf is empty — ask him to choose some for you.</p>}
       {shelf.map((b) => {
         const pct = b.total ? (b.pos === null ? 100 : Math.round(((b.pos || 0) / b.total) * 100)) : null
         return (
           <div key={b.id} className={`card shelf-book ${b.current ? 'current' : ''}`}>
-            <div className="card-text"><b>{b.current ? '⭐ ' : ''}{b.title}</b>{b.author ? ` — ${b.author}` : ''}</div>
+            <div className="card-text"><b>{b.current ? '⭐ ' : ''}{/^wiki:/.test(b.url || '') ? '📰 ' : '📖 '}{b.title}</b>{b.author ? ` — ${b.author}` : ''}</div>
             {b.why && <p className="shelf-why">“{b.why}”</p>}
             <p className="muted small">{b.current ? 'Tonight’s book · ' : ''}{pct === null ? '' : pct >= 100 ? 'Finished 💛' : pct > 0 ? `${pct}% read` : 'Not started yet'}{b.by === 'her' ? ' · you chose this one' : ''}</p>
             {b.chapters?.length > 0 && (
@@ -3641,10 +3646,11 @@ function BookShelf({ pass, setStatus, onOpened }) {
         )
       })}
       <div className="reader-actions">
-        <button type="button" className="btn-primary" disabled={!!busy} onClick={() => act({ shelfChoose: true }, 'He’s choosing books for you…')}>{busy === 'He’s choosing books for you…' ? busy : '📚 Ask him to choose books'}</button>
+        <button type="button" className="btn-primary" disabled={!!busy} onClick={() => act({ shelfChoose: true }, 'He’s choosing books for you…')}>{busy === 'He’s choosing books for you…' ? busy : '📚 Ask him to choose books & articles'}</button>
       </div>
+      {busy === 'He’s choosing books for you…' && <p className="muted small">He’s choosing, then finding each one in the free libraries — this can take a minute.</p>}
       <div className="study-reply">
-        <input className="reader-select" value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="Or add a book you’d like him to read you…" />
+        <input className="reader-select" value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="Or add a book or topic you’d like him to read you…" />
         <button type="button" className="btn-ghost" disabled={!!busy || !adding.trim()} onClick={async () => { const d = await act({ shelfAdd: adding.trim() }, 'Finding it…'); if (d?.shelf) setAdding('') }}>＋ Add to his shelf</button>
       </div>
       {busy && busy !== 'He’s choosing books for you…' && <p className="muted small">{busy}</p>}
