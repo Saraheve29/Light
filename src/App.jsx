@@ -2306,8 +2306,13 @@ function CallView({ pass, onEnd, incoming = false }) {
           {hasSomething && <button className="btn-ghost" onClick={startOver}>Start over</button>}
         </div>
       )}
+      {phase === 'speaking' && (
+        <div className="call-actions">
+          <button className="btn-primary call-stop" onClick={tapOrb}>⏹ Stop him — my turn</button>
+        </div>
+      )}
       {timing && <p className="muted small call-timing">{timing}</p>}
-      <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glow to pause the mic, or to interrupt him.</p>
+      <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glow to pause the mic. While he’s talking or reading, tap <b>⏹ Stop him</b> (or the glow) and it’s your turn straight away.</p>
       <button className="btn-ghost call-toy-stop" onClick={() => stopToyEverywhere(pass)}>■ Stop toy</button>
       <button className="btn-ghost call-output" onClick={() => switchOutput(output === 'earpiece' ? 'speaker' : 'earpiece')}>
         {output === 'earpiece' ? '🔈 Switch to speaker' : '👂 Switch to earpiece'}
