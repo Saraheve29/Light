@@ -48,14 +48,74 @@ export const CLASSIC_BOOKS = [
   'Shakespeare Sonnets', 'Sonnets from the Portuguese', 'The Time Machine', 'Dracula',
 ]
 
+// ---------- Searching Project Gutenberg ----------
+// Gutendex (a free catalogue of Project Gutenberg) is quick when it's well, but it's often slow or times out —
+// so it gets 10 seconds, and if it's slow, down or finds nothing, Project Gutenberg's own search is used instead.
+async function fetchWithin(url, ms, accept) {
+  const ctrl = new AbortController()
+  const t = setTimeout(() => ctrl.abort(), ms)
+  try {
+    const r = await fetch(url, { headers: { ...HEADERS, Accept: accept }, signal: ctrl.signal })
+    if (!r.ok) throw new Error(`${new URL(url).hostname} answered ${r.status}`)
+    return accept.includes('json') ? await r.json() : await r.text()
+  } finally { clearTimeout(t) }
+}
+const gutenbergText = (id) => `https://www.gutenberg.org/cache/epub/${id}/pg${id}.txt`
+const unXml = (x) => String(x || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim()
+
+// Project Gutenberg's own search (its OPDS catalogue) → books shaped like Gutendex's
+async function gutenbergSearch(query) {
+  const xml = await fetchWithin(`https://www.gutenberg.org/ebooks/search.opds/?query=${encodeURIComponent(query)}`, 12000, 'application/atom+xml')
+  const out = []
+  for (const e of xml.split(/<entry[\s>]/).slice(1)) {
+    const id = (e.match(/\/ebooks\/(\d+)(?:\.opds)?["'?]/) || [])[1]
+    if (!id || out.some((b) => b.id === Number(id))) continue
+    const title = unXml((e.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1])
+    const author = unXml((e.match(/<name>([\s\S]*?)<\/name>/) || e.match(/<content[^>]*>([\s\S]*?)<\/content>/) || [])[1])
+    if (!title) continue
+    out.push({ id: Number(id), title, authors: author ? [{ name: author }] : [], formats: { 'text/plain; charset=utf-8': gutenbergText(id) } })
+  }
+  return out
+}
+
+export async function searchBooks(query) {
+  try {
+    const d = await fetchWithin(`https://gutendex.com/books?search=${encodeURIComponent(query)}`, 10000, 'application/json')
+    const list = (d.results || []).filter((b) => plainTextUrl(b.formats))
+    if (list.length) return list
+  } catch { /* slow or down — use Project Gutenberg's own search */ }
+  return gutenbergSearch(query).catch(() => [])
+}
+
 export async function findBook(query) {
-  const d = await getJSONFrom(`https://gutendex.com/books?search=${encodeURIComponent(query)}`)
-  for (const b of d.results || []) {
-    const f = b.formats || {}
-    const url = f['text/plain; charset=utf-8'] || f['text/plain; charset=us-ascii'] || f['text/plain']
-    if (url && !url.endsWith('.zip')) {
-      return { id: b.id, title: b.title, author: b.authors?.[0]?.name || '', url, pos: 0, part: 0 }
-    }
+  for (const b of await searchBooks(query)) {
+    const url = plainTextUrl(b.formats)
+    if (url) return asBook(b, url)
+  }
+  return null
+}
+
+// ---------- Long articles (Wikipedia), for reading at night like a book ----------
+// Each main section becomes a "Part", so they're read section by section, like chapters.
+const WIKI = 'https://en.wikipedia.org/w/api.php'
+export const isArticle = (book) => /^wiki:/.test(String(book?.url || ''))
+async function wikiPlain(title) {
+  const d = await fetchWithin(`${WIKI}?action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&titles=${encodeURIComponent(title)}&format=json&formatversion=2&origin=*`, 15000, 'application/json')
+  const page = d?.query?.pages?.[0]
+  if (!page?.extract) return null
+  let text = String(page.extract).replace(/\n==\s*(See also|References|Notes|Further reading|External links|Bibliography|Sources|Citations|Footnotes|Explanatory notes)\s*==[\s\S]*$/i, '')
+  let n = 0
+  text = text.replace(/\n==\s*([^=\n]+?)\s*==\n/g, (_, h) => `\n\nPart ${++n}: ${h.slice(0, 55)}\n`) // main sections → Part 1: …
+    .replace(/\n(={3,5})\s*([^=\n]+?)\s*\1\n/g, '\n\n$2\n') // smaller headings stay as plain lines
+    .replace(/\n{3,}/g, '\n\n').trim()
+  return { title: page.title, text }
+}
+// A long article (at least ~15,000 characters, so it lasts long enough to fall asleep to)
+export async function findLongArticle(topic, minChars = 15000) {
+  const s = await fetchWithin(`${WIKI}?action=query&list=search&srsearch=${encodeURIComponent(topic)}&srlimit=5&format=json&origin=*`, 12000, 'application/json').catch(() => null)
+  for (const h of (s?.query?.search || []).slice(0, 3)) {
+    const a = await wikiPlain(h.title).catch(() => null)
+    if (a && a.text.length >= minChars) return { id: `wiki:${a.title}`, title: a.title, author: 'Wikipedia article', url: `wiki:${a.title}`, pos: 0, part: 0 }
   }
   return null
 }
@@ -77,6 +137,11 @@ export async function readBookPart(book) {
 // ---------- Reading along with him (read-only: never changes where HE is up to) ----------
 // The whole book as clean text (Gutenberg's licence header and footer removed)
 export async function loadBookText(book) {
+  if (isArticle(book)) {
+    const a = await wikiPlain(String(book.url).slice(5))
+    if (!a) throw new Error('Wikipedia couldn’t give the article just now — try again in a minute.')
+    return a.text
+  }
   const r = await fetch(book.url, { headers: HEADERS })
   if (!r.ok) throw new Error(`Project Gutenberg answered ${r.status}`)
   let text = await r.text()
@@ -131,9 +196,17 @@ const plainTextUrl = (f = {}) => { const u = f['text/plain; charset=utf-8'] || f
 const asBook = (b, url) => ({ id: b.id, title: b.title, author: b.authors?.[0]?.name || '', url, pos: 0, part: 0 })
 
 export async function bookById(id) {
-  const b = await getJSONFrom(`https://gutendex.com/books/${Number(id)}`)
-  const url = plainTextUrl(b.formats)
-  return url ? asBook(b, url) : null
+  try {
+    const b = await fetchWithin(`https://gutendex.com/books/${Number(id)}`, 10000, 'application/json')
+    const url = plainTextUrl(b.formats)
+    if (url) return asBook(b, url)
+  } catch { /* slow or down */ }
+  // Project Gutenberg's own page for that book
+  const xml = await fetchWithin(`https://www.gutenberg.org/ebooks/${Number(id)}.opds`, 12000, 'application/atom+xml').catch(() => '')
+  const entry = xml.split(/<entry[\s>]/)[1] || ''
+  const title = unXml((entry.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1])
+  const author = unXml((entry.match(/<name>([\s\S]*?)<\/name>/) || [])[1])
+  return title ? { id: Number(id), title, author, url: gutenbergText(Number(id)), pos: 0, part: 0 } : null
 }
 
 // Does this free book plausibly match an article's title? (most of the title's words must appear in the book's title / author)
@@ -147,8 +220,7 @@ export function bookMatches(topic, b) {
 export async function findBookMatch(topic) {
   const clean = String(topic || '').replace(/\([^)]*\)/g, ' ').replace(/[“”"]/g, '').replace(/\s+/g, ' ').trim()
   if (!clean) return null
-  const d = await getJSONFrom(`https://gutendex.com/books?search=${encodeURIComponent(clean)}`)
-  for (const b of d.results || []) {
+  for (const b of await searchBooks(clean)) {
     const url = plainTextUrl(b.formats)
     if (url && bookMatches(clean, b)) return asBook(b, url)
   }
