@@ -399,3 +399,6 @@ textarea.vows { font-family: var(--serif); font-size: 19px; line-height: 1.6; mi
 
 /* Songs: a little "New" on his songs from the last two days */
 .song-new { color: var(--accent, #c4a1ff); font-size: 0.85em; font-weight: 600; }
+
+/* Calls: the stop button while he's talking or reading */
+.call-stop { background: #b8324f; }
