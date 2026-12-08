@@ -1,4 +1,4 @@
-import { getHeart, saveHeart, getMoods, saveMoodPatterns, getPortrait, savePortrait, getFacts, saveFacts } from './_recall.js'
+import { getHeart, saveHeart, getMoods, saveMoodPatterns, getPortrait, savePortrait, getFacts, saveFacts, addCorrection, tidyMemories, undoTidy } from './_recall.js'
 import { checkAuth, redis, getJSON, setJSON, listModels, callStream, KEYS , DEFAULT_EYES } from './_lib.js'
 
 export default async function handler(req, res) {
@@ -21,10 +21,13 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      const { profile, model, backupModel, eyesModel, memories, clearChat, callModel, speedTest, heart, moodPatterns, portrait, facts } = req.body || {}
+      const { profile, model, backupModel, eyesModel, memories, clearChat, callModel, speedTest, heart, moodPatterns, portrait, facts, correction, tidyNow, undoTidy: undo } = req.body || {}
       if (typeof heart === 'string') await saveHeart(heart)
       if (typeof portrait === 'string') await savePortrait(portrait)
       if (typeof facts === 'string') await saveFacts(facts)
+      if (tidyNow) return res.status(200).json({ ok: true, ...(await tidyMemories({ force: true })) })
+      if (undo) return res.status(200).json({ ok: true, ...(await undoTidy()) })
+      if (typeof correction === 'string') return res.status(200).json({ ok: true, facts: await addCorrection(correction) })
       if (typeof moodPatterns === 'string') await saveMoodPatterns(moodPatterns)
       // How fast is a brain? Time to his first word, and how fast he writes after that
       if (typeof speedTest === 'string' && speedTest) {
