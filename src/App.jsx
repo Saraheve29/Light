@@ -1185,7 +1185,9 @@ function OneReading({ pass, r, setStatus, startOpen }) {
       <div className="reader-talk">
         <div className="muted small">💬 Tell him what you thought</div>
         {(reading.thread || []).map((m, i) => (
-          <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}</div>
+          <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}
+            {m.role !== 'user' && <div className="msg-hear"><HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
+          </div>
         ))}
         {pending && <div className="study-msg me">{pending}</div>}
         {thinking && <p className="muted small">He’s thinking…</p>}
@@ -3484,7 +3486,9 @@ function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
       <div className="reader-talk">
         <div className="muted small">💬 Tell him what you think of it</div>
         {(song.thread || []).map((m, i) => (
-          <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}</div>
+          <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}
+            {m.role !== 'user' && <div className="msg-hear"><HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
+          </div>
         ))}
         {pending && <div className="study-msg me">{pending}</div>}
         {thinking && <p className="muted small">He’s thinking…</p>}
@@ -3527,7 +3531,9 @@ function HerSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
         </div>
       )}
       {(song.thread || []).map((m, i) => (
-        <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}</div>
+        <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}
+          {m.role !== 'user' && <div className="msg-hear"><HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
+        </div>
       ))}
       {pending && <div className="study-msg me">{pending}</div>}
       {thinking && <p className="muted small">He’s thinking…</p>}
