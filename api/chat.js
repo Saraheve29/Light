@@ -261,7 +261,9 @@ export default async function handler(req, res) {
       // On a call, she asked him to read to her: find the REAL words now, so he can read them aloud in full
       // (if his last words offered to read tonight's chapter, her "yes please" counts as asking)
       const lastHis = [...(recent || [])].reverse().find((m) => m.role === 'assistant')
-      const offered = /\bread\b.{0,60}\b(chapter|book|tonight)\b/i.test(String(lastHis?.content || '').slice(-600))
+      // only a real offer counts ("shall I read you tonight's chapter?", "want me to read to you?"), and only a short yes
+      const offered = /\b(shall|should|can|may) i read\b|\b(want|like) me to read\b|\bread you tonight'?s chapter\?|\bready for tonight'?s chapter\?/i.test(String(lastHis?.content || '').slice(-400))
+        && String(message || '').trim().split(/\s+/).length <= 6
       const toRead = voice && !calling ? await readingForCall(message, { offered }).catch(() => null) : null
       let readAloud = ''
       // A question about the world (facts, news, people, places, how things work)? He looks it up first,
