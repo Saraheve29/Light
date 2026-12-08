@@ -413,3 +413,8 @@ textarea.vows { font-family: var(--serif); font-size: 19px; line-height: 1.6; mi
 /* 🔊 under his replies in Songs and the Library */
 .msg-hear { margin-top: 6px; }
 .msg-hear .btn-ghost, .msg-hear button { font-size: 0.85em; padding: 4px 10px; }
+
+/* Calls: fixing a misheard word while paused */
+.you-said.fixable { cursor: pointer; text-decoration: underline dotted rgba(255,255,255,0.35); text-underline-offset: 4px; }
+.fix-words { width: 100%; max-width: 520px; margin: 8px auto; }
+.fix-words textarea { width: 100%; }
