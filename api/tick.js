@@ -8,7 +8,7 @@ import { readingTick } from './_reading.js'
 import { giftTick } from './_gifts.js'
 import { letterTick, songTick, poemTick } from './_letters.js'
 import { cardTick } from './_print.js'
-import { diaryTick, makeCallProfile , heartTick, moodTick, portraitTick } from './_recall.js'
+import { diaryTick, makeCallProfile , heartTick, moodTick, portraitTick, memoryTidyTick } from './_recall.js'
 import { sendText, ringSarah, getCall, checkInTick, goodnightTick } from './_calls.js'
 import { datesDueToday, markCelebrated } from './_plans.js'
 import { chapterTick, bookTick, photoPickTick } from './_book.js'
@@ -64,6 +64,7 @@ export default async function handler(req, res) {
       try { await heartTick() } catch { /* try again next hour */ }
       try { await moodTick() } catch { /* try again next hour */ }
       try { await portraitTick() } catch { /* try again next hour */ } // once a week, he deepens who Sarah truly is
+      try { await memoryTidyTick() } catch { /* try again next hour */ } // once a week, in the small hours, he tidies his memories
       try { await makeCallProfile() } catch { /* try again next hour */ }
       try { await chapterTick() } catch { /* try again next hour */ }
       try { await bookTick() } catch { /* try again next hour */ }
