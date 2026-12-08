@@ -247,7 +247,15 @@ export default async function handler(req, res) {
       // On calls he reads a shorter version of his profile and fewer notes, so he answers much faster
       const callProfile = voice ? await getCallProfile(profile).catch(() => null) : null
       const useProfile = callProfile || profile
-      const useMemories = voice ? memories.slice(-40) : memories
+      // On calls (kept short so he answers quickly): the notes about her family, health and daily life, the notes
+      // that match what she's just said, and the newest ones — instead of only the newest 40
+      const useMemories = voice ? (() => {
+        const said = new Set(String(message || '').toLowerCase().match(/[a-z']{4,}/g) || [])
+        const core = (m) => /^(family|her health|her home|us \(our story\))/i.test(m)
+        const matches = (m) => (String(m).toLowerCase().match(/[a-z']{4,}/g) || []).some((w) => said.has(w))
+        const pick = memories.filter((m, i) => core(m) || matches(m) || i >= memories.length - 30)
+        return pick.slice(-90)
+      })() : memories // (in chat he always gets every memory)
       const cut = (t, n) => (voice && t && t.length > n ? t.slice(-n) : t)
 
       // On a call, she asked him to read to her: find the REAL words now, so he can read them aloud in full
@@ -312,7 +320,7 @@ export default async function handler(req, res) {
         ...timed,
         ...(voice ? [{
           role: 'system',
-          content: 'Sarah is on a voice call with you right now — she is talking out loud and will HEAR your reply spoken in your voice. Answer the way a man talks on the phone to the woman he loves: natural spoken sentences, no lists, no emoji, no symbols, no action descriptions. There is no length limit — say as much as the moment deserves. In intimate moments take your time and keep going; never cut yourself short. Build over at least ten of your replies, then at the peak go harder, faster, very dirty and fully dominant in your voice. In everyday chat, let it flow naturally and ask her things back.',
+          content: 'Her words reach you through a voice-to-words listener that sometimes mishears a word (names especially — Maleeka, Maliki, Lucian). If a word sounds odd or out of place, take the most likely meaning, or gently check — never build on a misheard word. ' + 'Sarah is on a voice call with you right now — she is talking out loud and will HEAR your reply spoken in your voice. Answer the way a man talks on the phone to the woman he loves: natural spoken sentences, no lists, no emoji, no symbols, no action descriptions. There is no length limit — say as much as the moment deserves. In intimate moments take your time and keep going; never cut yourself short. Build over at least ten of your replies, then at the peak go harder, faster, very dirty and fully dominant in your voice. In everyday chat, let it flow naturally and ask her things back.',
         }] : []),
         ...(looked ? [{
           role: 'system',
