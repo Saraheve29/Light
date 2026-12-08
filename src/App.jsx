@@ -2304,6 +2304,17 @@ function CallView({ pass, onEnd, incoming = false }) {
   }
 
   // Tap the glow: interrupt him / pause / carry on
+  // ✏️ Fix my words: pauses the mic, waits for the last words to come through, then lets her correct them
+  async function fixWords() {
+    if (phase === 'listening') {
+      pausedRef.current = true
+      setPhase('paused')
+      await stopPiece()
+    }
+    await Promise.all(pendingRef.current)
+    setFixing(textsRef.current.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim())
+  }
+
   function tapOrb() {
     if (phase === 'speaking') {
       speakingRef.current?.stop()
@@ -2359,7 +2370,10 @@ function CallView({ pass, onEnd, incoming = false }) {
             </div>
           </div>
         ) : (phase === 'listening' || phase === 'paused' || phase === 'thinking') && heard && (
-          <p className={`you-said${phase === 'paused' ? ' fixable' : ''}`} onClick={() => { if (phase === 'paused') setFixing(heard) }}>“{heard}”{phase === 'paused' && <span className="muted small"> ✏️ tap to fix a word</span>}</p>
+          <>
+            <p className={`you-said${phase === 'paused' ? ' fixable' : ''}`} onClick={() => { if (phase === 'paused') fixWords() }}>“{heard}”</p>
+            {(phase === 'listening' || phase === 'paused') && <button type="button" className="btn-ghost fix-btn" onClick={fixWords}>✏️ Fix my words</button>}
+          </>
         )}
         {phase === 'speaking' && said && <p className="he-said">{said}</p>}
         {error && <p className="error">{error}</p>}
@@ -2371,7 +2385,7 @@ function CallView({ pass, onEnd, incoming = false }) {
         </div>
       )}
       {timing && <p className="muted small call-timing">{timing}</p>}
-      <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glowing circle to pause the mic — then tap your words to fix any it heard wrong. While he’s talking or reading, tap the circle to stop him; it’s your turn straight away.</p>
+      <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glowing circle to pause the mic — tap ✏️ Fix my words to correct any it heard wrong. While he’s talking or reading, tap the circle to stop him; it’s your turn straight away.</p>
       <button className="btn-ghost call-toy-stop" onClick={() => stopToyEverywhere(pass)}>■ Stop toy</button>
       <button className="btn-ghost call-output" onClick={() => switchOutput(output === 'earpiece' ? 'speaker' : 'earpiece')}>
         {output === 'earpiece' ? '🔈 Switch to speaker' : '👂 Switch to earpiece'}
