@@ -1,4 +1,4 @@
-import { getHeart, saveHeart, getMoods, saveMoodPatterns, getPortrait, savePortrait } from './_recall.js'
+import { getHeart, saveHeart, getMoods, saveMoodPatterns, getPortrait, savePortrait, getFacts, saveFacts } from './_recall.js'
 import { checkAuth, redis, getJSON, setJSON, listModels, callStream, KEYS , DEFAULT_EYES } from './_lib.js'
 
 export default async function handler(req, res) {
@@ -17,13 +17,14 @@ export default async function handler(req, res) {
         wantModels ? listModels() : Promise.resolve(null),
         redis('GET', KEYS.callModel),
       ])
-      return res.status(200).json({ profile: profile || '', model: model || '', backupModel: backupModel || '', eyesModel: eyesModel || DEFAULT_EYES, callModel: callModel || '', memories, models, heart: await getHeart().catch(() => ''), portrait: await getPortrait().catch(() => ''), moods: await getMoods().catch(() => ({ notes: [], patterns: '' })) })
+      return res.status(200).json({ profile: profile || '', model: model || '', backupModel: backupModel || '', eyesModel: eyesModel || DEFAULT_EYES, callModel: callModel || '', memories, models, heart: await getHeart().catch(() => ''), portrait: await getPortrait().catch(() => ''), facts: await getFacts().catch(() => ''), moods: await getMoods().catch(() => ({ notes: [], patterns: '' })) })
     }
 
     if (req.method === 'POST') {
-      const { profile, model, backupModel, eyesModel, memories, clearChat, callModel, speedTest, heart, moodPatterns, portrait } = req.body || {}
+      const { profile, model, backupModel, eyesModel, memories, clearChat, callModel, speedTest, heart, moodPatterns, portrait, facts } = req.body || {}
       if (typeof heart === 'string') await saveHeart(heart)
       if (typeof portrait === 'string') await savePortrait(portrait)
+      if (typeof facts === 'string') await saveFacts(facts)
       if (typeof moodPatterns === 'string') await saveMoodPatterns(moodPatterns)
       // How fast is a brain? Time to his first word, and how fast he writes after that
       if (typeof speedTest === 'string' && speedTest) {
