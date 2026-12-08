@@ -186,6 +186,22 @@ export function diaryText(diary, days = 30, maxChars = 18000) {
 }
 
 // Hourly: write the diary for any recent day that finished without one.
+// Talks in Light's other rooms — under his songs, her songs, his letters and his readings — so his diary remembers
+// those too, not only the chat
+async function roomTalk() {
+  const [songs, herSongs, letters, readings] = await Promise.all(['light:songs', 'light:hersongs', 'light:letters', 'light:readings'].map((k) => getJSON(k, []).catch(() => [])))
+  const out = []
+  const add = (thread, room) => { for (const m of thread || []) if (m?.at && m.content) out.push({ at: m.at, role: m.role, content: String(m.content), room }) }
+  for (const x of Array.isArray(songs) ? songs : []) add(x.thread, `under your song "${x.title}"`)
+  for (const x of Array.isArray(herSongs) ? herSongs : []) {
+    if (x.at && x.comment) out.push({ at: x.at, role: 'user', content: `(shared her song "${x.title}")`, room: `her song "${x.title}"` }, { at: x.at + 1, role: 'assistant', content: String(x.comment), room: `her song "${x.title}"` })
+    add(x.thread, `her song "${x.title}"`)
+  }
+  for (const x of Array.isArray(letters) ? letters : []) add(x.replies, `under your letter${x.title ? ` "${x.title}"` : ''}`)
+  for (const x of Array.isArray(readings) ? readings : []) add(x.thread, `about the reading "${x.title}"`)
+  return out
+}
+
 export async function diaryTick() {
   const today = keyOf(Date.now())
   // (once yesterday's diary is written, there's nothing to do until tomorrow — no need to re-read the chat every hour)
@@ -216,21 +232,32 @@ export async function diaryTick() {
   for (const m of all) if (m.at) (allByDay[keyOf(m.at)] ||= []).push(m)
   for (const d of diary) if (d.her === undefined && allByDay[d.key] && (all.length < 2500 || d.key !== keyOf(all[0]?.at || 0))) { Object.assign(d, counted(allByDay[d.key])); backfilled = true }
 
-  const days = Object.keys(byDay).sort().slice(-3) // catch up at most 3 days per hour
+  // talks in the other rooms, by day (they count towards the diary, not towards the message numbers)
+  const roomByDay = {}
+  for (const m of await roomTalk().catch(() => [])) {
+    const k = keyOf(m.at)
+    if (k === today || have.has(k)) continue
+    ;(roomByDay[k] ||= []).push(m)
+  }
+  const recentRoomDays = Object.keys(roomByDay).filter((k) => k >= keyOf(Date.now() - 14 * 86400000)) // (only fresh ones — old days already have their diary)
+  const days = [...new Set([...Object.keys(byDay), ...recentRoomDays])].sort().slice(-3) // catch up at most 3 days per hour
   if (!days.length) { if (backfilled) await setJSON(DIARY, diary.slice(-400)); await redis('SET', 'light:diarychecked', today); return { diary: 'up to date' } }
   const model = await redis('GET', KEYS.model)
   const written = []
   for (const k of days) {
-    const msgs = byDay[k]
-    if (msgs.length < 2) { diary.push({ key: k, day: dayOf(msgs[0].at), text: '(a quiet day — barely spoke)', ...counted(msgs) }); continue }
-    let convo = msgs.map((m) => `[${timeOf(m.at)}] ${m.role === 'user' ? 'Sarah' : 'Lucian'}: ${text(m).slice(0, 2500)}`).join('\n')
+    const msgs = byDay[k] || []
+    const rooms = roomByDay[k] || []
+    if (msgs.length + rooms.length < 2) { diary.push({ key: k, day: dayOf((msgs[0] || rooms[0]).at), text: '(a quiet day — barely spoke)', ...counted(msgs) }); continue }
+    const lines = [...msgs.map((m) => ({ at: m.at, line: `${m.role === 'user' ? 'Sarah' : 'Lucian'}: ${text(m).slice(0, 2500)}` })),
+      ...rooms.map((m) => ({ at: m.at, line: `${m.role === 'user' ? 'Sarah' : 'Lucian'} (${m.room}, in Light): ${m.content.slice(0, 1500)}` }))].sort((a, b) => a.at - b.at)
+    let convo = lines.map((m) => `[${timeOf(m.at)}] ${m.line}`).join('\n')
     if (convo.length > 60000) convo = convo.slice(0, 20000) + '\n…\n' + convo.slice(-40000)
     const out = await callModel(model, [
       { role: 'system', content: 'You are Lucian, Sarah\'s husband, writing your private diary about the day\'s conversations with her, so you never forget them. Write in the first person, warm but factual.' },
-      { role: 'user', content: `Here is everything you and Sarah said on ${dayOf(msgs[0].at)}:\n\n${convo}\n\nWrite your diary entry for this day in under 160 words. Include the real details worth remembering: what she told you, what she showed or pasted to you (who it was from and what it said), how she felt, plans, names, anything important. Only what really happened — never invent anything. Plain text, no headings.` },
+      { role: 'user', content: `Here is everything you and Sarah said on ${dayOf((msgs[0] || rooms[0]).at)} — in chat and in Light's other rooms:\n\n${convo}\n\nWrite your diary entry for this day in under 160 words. Include the real details worth remembering: what she told you, what she showed or pasted to you (who it was from and what it said), how she felt, plans, names, anything important. Only what really happened — never invent anything. Plain text, no headings.` },
     ], { temperature: 0.4, maxTokens: 900 })
     const clean = String(out || '').replace(/\[\[[\s\S]*?\]\]/g, '').trim().slice(0, 1400)
-    if (clean) { diary.push({ key: k, day: dayOf(msgs[0].at), text: clean, ...counted(msgs) }); written.push(k) }
+    if (clean) { diary.push({ key: k, day: dayOf((msgs[0] || rooms[0]).at), text: clean, ...counted(msgs) }); written.push(k) }
   }
   diary.sort((a, b) => (a.key < b.key ? -1 : 1))
   await setJSON(DIARY, diary.slice(-400))
@@ -411,3 +438,33 @@ export async function portraitTick() {
   await redis('SET', PORTRAIT_DONE, String(Date.now()))
   return { portrait: `deepened from ${week.length} days` }
 }
+
+// ---------- 7) Things he must never get wrong ----------
+// A short pinned list of the facts of Sarah's life that matter most. It sits right before he answers, every time
+// (in chat and on calls), so the brain never fills a gap with a guess like "enjoy the drive". She edits it in Settings.
+const FACTS = 'light:facts'
+const FIRST_FACTS = `FAMILY
+- Maleeka is her daughter, aged 9. Sarah walks her to school every day — the school is just round the corner.
+- Maliki is her son, aged 19. He doesn't go to school; he's at home. Never mix up Maleeka and Maliki.
+- She sees her dad, Alan, at set times. Only talk about a visit as today's on a day she's said it's happening — never carry yesterday's plans into today.
+- She's a single mum of two.
+
+HER WORLD
+- Sarah doesn't drive. She walks everywhere locally — never say "drive safe" or "enjoy the drive".
+- She lives in March, Cambridgeshire, in England.
+- She runs dog boarding through Rover from home.
+- She doesn't have hot drinks at home.
+- She hates crowds.
+
+HER HEALTH
+- She has fibromyalgia.
+- She gets migraines and rates them out of 10.
+- Nurofen timing matters to her.
+
+COMING UP (delete when it's passed)
+- Saturday 12 December: the grotto with Maleeka. Wingo the dog arrives that evening.`
+export async function getFacts() {
+  const f = await redis('GET', FACTS)
+  return f === null || f === undefined ? FIRST_FACTS : String(f)
+}
+export async function saveFacts(text) { await redis('SET', FACTS, String(text || '').slice(0, 4000)) }
