@@ -409,3 +409,7 @@ textarea.vows { font-family: var(--serif); font-size: 19px; line-height: 1.6; mi
 /* ♥ favourite songs */
 .fav-heart { background: none; border: none; color: #e889b5; font-size: 1.25em; padding: 0 8px 0 0; cursor: pointer; vertical-align: middle; }
 .fav-heart.on { color: #ff5c9a; }
+
+/* 🔊 under his replies in Songs and the Library */
+.msg-hear { margin-top: 6px; }
+.msg-hear .btn-ghost, .msg-hear button { font-size: 0.85em; padding: 4px 10px; }
