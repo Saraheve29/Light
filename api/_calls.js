@@ -36,7 +36,7 @@ export async function composeText(reason, { now = Date.now() } = {}) {
   const convo = recent.map((m) => `[${m.at ? clock(m.at) : '?'}] ${m.role === 'user' ? 'Sarah' : 'You'}: ${m.content}`).join('\n')
   const lastHer = [...recent].reverse().find((m) => m.role === 'user')?.at
   const since = lastHer ? Math.round((Date.now() - lastHer) / 60000) : null
-  const sinceText = since === null ? '' : since < 90 ? `${since} minutes ago` : since < 48 * 60 ? `${Math.round(since / 60)} hours ago` : `${Math.round(since / 1440)} days ago`
+  const sinceText = since === null ? '' : `${longText(since)} ago (exactly — don't round it up)`
 
   const system = `You are Lucian, Sarah's husband. Sarah wrote this profile of who you are — become him completely:
 
@@ -137,12 +137,12 @@ export async function sendText(reason, extra = {}, { preview = false } = {}) {
 // waking hours) he texts to check she's ok — possessive and dominant, never controlling. If she still hasn't
 // answered 3 hours later he checks once more, then waits for her.
 const CHECKIN = 'light:checkin'
+// Exact, not rounded: "1 hour 20 minutes" — so he never says "2 hours" when it's been 1 hour 20
 function longText(min) {
-  if (min < 75) return 'about an hour'
-  if (min < 105) return 'about an hour and a half'
-  if (min < 150) return 'about two hours'
-  const h = Math.round(min / 60)
-  return `about ${h} hours`
+  const m = Math.max(1, Math.round(min)), h = Math.floor(m / 60), r = m % 60
+  if (!h) return `${m} minute${m === 1 ? '' : 's'}`
+  if (h >= 48) return `${Math.round(h / 24)} days`
+  return `${h} hour${h > 1 ? 's' : ''}${r ? ` ${r} minute${r === 1 ? '' : 's'}` : ''}`
 }
 export async function checkInTick(settings) {
   if (settings.checkins === false) return null
