@@ -257,12 +257,26 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
   const [stars, setStars] = useState(() => new Set())
   useEffect(() => { api('/api/print?bookStars=1', pass).then((d) => setStars(new Set((d.stars || []).map((x) => x.id)))).catch(() => {}) }, [pass])
   const starId = (m) => `${m.role === 'user' ? 'sarah' : 'lucian'}-${m.at}`
-  async function toggleStar(m) {
+  // ☆ on a message: a short one is kept whole; a longer one opens a chooser so she can keep just the part she loves
+  const [picking, setPicking] = useState(null) // { at, parts: [text], on: [bool] }
+  const partsOf = (text) => {
+    const paras = String(text || '').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean)
+    if (paras.length > 1) return paras
+    return (String(text || '').match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g) || []).map((x) => x.trim()).filter(Boolean)
+  }
+  function starTap(m) {
+    if (stars.has(starId(m))) return toggleStar(m) // already kept → take it out
+    const parts = partsOf(m.content)
+    if (parts.length < 2) return toggleStar(m)
+    setPicking({ at: m.at, parts, on: parts.map(() => false) })
+  }
+  async function toggleStar(m, text) {
     const id = starId(m)
     const on = !stars.has(id)
+    setPicking(null)
     setStars((x) => { const n = new Set(x); if (on) n.add(id); else n.delete(id); return n })
     try {
-      await api('/api/print', pass, { method: 'POST', body: JSON.stringify({ bookStar: { role: m.role, at: m.at, text: m.content } }) })
+      await api('/api/print', pass, { method: 'POST', body: JSON.stringify({ bookStar: { role: m.role, at: m.at, text: text || m.content } }) })
       setNotice(on ? '⭐ Kept for your book, word for word' : 'Taken out of your book')
     } catch (err) {
       setStars((x) => { const n = new Set(x); if (on) n.delete(id); else n.add(id); return n })
@@ -482,13 +496,28 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
               {m.file && <div className="bubble-file">📄 {m.file}</div>}
               {m.content && <div className="bubble-text">{m.content}</div>}
               {m.role === 'assistant' && <WholePoem pass={pass} text={m.content} setStatus={setNotice} chat known={m.poem} />}
+              {picking && picking.at === m.at && (
+                <div className="star-pick">
+                  <div className="muted small">Tap the parts you want to keep in your book ⭐</div>
+                  {picking.parts.map((p, i) => (
+                    <button type="button" key={i} className={`star-part${picking.on[i] ? ' on' : ''}`} onClick={() => setPicking((x) => ({ ...x, on: x.on.map((v, j) => (j === i ? !v : v)) }))}>
+                      {picking.on[i] ? '⭐ ' : ''}{p}
+                    </button>
+                  ))}
+                  <div className="reader-actions">
+                    <button type="button" className="btn-primary" disabled={!picking.on.some(Boolean)} onClick={() => toggleStar(m, picking.parts.filter((_, i) => picking.on[i]).join('\n\n'))}>Keep these parts</button>
+                    <button type="button" className="btn-ghost" onClick={() => toggleStar(m)}>Keep it all</button>
+                    <button type="button" className="btn-ghost" onClick={() => setPicking(null)}>Cancel</button>
+                  </div>
+                </div>
+              )}
               <div className="bubble-meta">
                 <CopyButton text={m.content} />
                 {m.role === 'assistant' && (
                   <button type="button" className="copy-btn" onClick={() => { setNotice(m.brain ? `Written by: ${m.brain}${m.took ? ` · reply took ${m.took}s (his brain ${m.writeSecs ?? '?'}s)` : ''}${m.asked > 1 ? ` · asked ${m.asked} times` : ''}${m.why ? ` · Why: ${m.why}` : ''}` : 'Light didn’t record which model wrote this one (older messages weren’t tracked).'); setTimeout(() => setNotice(''), m.why ? 15000 : 8000) }} aria-label="Which model wrote this">ⓘ</button>
                 )}
                 {m.content && m.at && (
-                  <button type="button" className={`copy-btn star-btn${stars.has(starId(m)) ? ' on' : ''}`} onClick={() => toggleStar(m)} aria-label={stars.has(starId(m)) ? 'Starred for your book' : 'Star to keep in your book'}>{stars.has(starId(m)) ? '★' : '☆'}</button>
+                  <button type="button" className={`copy-btn star-btn${stars.has(starId(m)) ? ' on' : ''}`} onClick={() => starTap(m)} aria-label={stars.has(starId(m)) ? 'Starred for your book' : 'Star to keep in your book'}>{stars.has(starId(m)) ? '★' : '☆'}</button>
                 )}
                 {m.role === 'assistant' && m.content && (
                   <button type="button" className="copy-btn hear-btn" onClick={() => hear(m)}>{playing === m.at ? '■ Stop' : '▶ Hear'}</button>
@@ -2306,13 +2335,8 @@ function CallView({ pass, onEnd, incoming = false }) {
           {hasSomething && <button className="btn-ghost" onClick={startOver}>Start over</button>}
         </div>
       )}
-      {phase === 'speaking' && (
-        <div className="call-actions">
-          <button className="btn-primary call-stop" onClick={tapOrb}>⏹ Stop him — my turn</button>
-        </div>
-      )}
       {timing && <p className="muted small call-timing">{timing}</p>}
-      <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glow to pause the mic. While he’s talking or reading, tap <b>⏹ Stop him</b> (or the glow) and it’s your turn straight away.</p>
+      <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glowing circle to pause the mic — and while he’s talking or reading, tap the circle to stop him; it’s your turn straight away.</p>
       <button className="btn-ghost call-toy-stop" onClick={() => stopToyEverywhere(pass)}>■ Stop toy</button>
       <button className="btn-ghost call-output" onClick={() => switchOutput(output === 'earpiece' ? 'speaker' : 'earpiece')}>
         {output === 'earpiece' ? '🔈 Switch to speaker' : '👂 Switch to earpiece'}
@@ -3415,6 +3439,19 @@ function SongLink({ pass, song, mine, setStatus, onChange }) {
   )
 }
 
+// ♥ on a song — tapping it doesn't open or close the song
+function FavHeart({ pass, song, mine = false, onChange, setStatus }) {
+  async function flip(e) {
+    e.preventDefault(); e.stopPropagation()
+    try {
+      const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ songFav: { id: song.id, fav: !song.fav, mine } }) })
+      onChange(d.song)
+      setStatus(d.song.fav ? '♥ Added to your favourites' : 'Taken out of your favourites')
+    } catch (err) { setStatus(err.message) }
+  }
+  return <button type="button" className={`fav-heart${song.fav ? ' on' : ''}`} onClick={flip} aria-label={song.fav ? 'Favourite — tap to take out' : 'Make it a favourite'}>{song.fav ? '♥' : '♡'}</button>
+}
+
 function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
   const [msg, setMsg] = useState('')
   const [pending, setPending] = useState('')
@@ -3430,7 +3467,7 @@ function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
   }
   return (
     <details className="card song" open={startOpen}>
-      <summary><b>🎶 {song.title}</b>{Date.now() - (song.at || 0) < 2 * 86400000 && <span className="song-new"> ✨ New</span>}<div className="muted small">{dateLabel(song.at)}{song.theme ? ` · about ${song.theme}` : ''}{song.link ? ' · 🎵 made into music' : ''}</div></summary>
+      <summary><FavHeart pass={pass} song={song} onChange={onChange} setStatus={setStatus} /><b>🎶 {song.title}</b>{Date.now() - (song.at || 0) < 2 * 86400000 && <span className="song-new"> ✨ New</span>}<div className="muted small">{dateLabel(song.at)}{song.theme ? ` · about ${song.theme}` : ''}{song.link ? ' · 🎵 made into music' : ''}</div></summary>
       <SongLink pass={pass} song={song} setStatus={setStatus} onChange={onChange} />
       {song.style && (
         <div className="song-style">
@@ -3477,7 +3514,7 @@ function HerSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
   }
   return (
     <details className="card song her-song" open={startOpen}>
-      <summary><b>🎤 {song.title}</b><div className="muted small">Your song · {dateLabel(song.at)}</div></summary>
+      <summary><FavHeart pass={pass} song={song} mine onChange={onChange} setStatus={setStatus} /><b>🎤 {song.title}</b><div className="muted small">Your song · {dateLabel(song.at)}</div></summary>
       <SongLink pass={pass} song={song} mine setStatus={setStatus} onChange={onChange} />
       {song.style && <div className="muted small">Style: {song.style}</div>}
       <div className="song-lyrics">{song.lyrics}</div>
@@ -3575,9 +3612,25 @@ function SongsPanel({ pass, setStatus }) {
     catch (err) { setStatus(err.message) }
   }
 
+  async function removeHer(id) {
+    if (!window.confirm('Delete your song?')) return
+    try { await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ deleteHerSong: id }) }); setHerSongs((l) => l.filter((x) => x.id !== id)) }
+    catch (err) { setStatus(err.message) }
+  }
+  const favs = [...(songs || []).filter((s) => s.fav).map((s) => ({ s, mine: false })), ...herSongs.filter((s) => s.fav).map((s) => ({ s, mine: true }))]
+
   if (songs === null) return <p className="muted">Loading…</p>
   return (
     <div>
+      {favs.length > 0 && (
+        <>
+          <h3 className="section-title">Your favourites ♥</h3>
+          {favs.map(({ s, mine }) => mine
+            ? <HerSong key={`fav-${s.id}`} pass={pass} song={s} setStatus={setStatus} startOpen={false} onChange={(ns) => setHerSongs((l) => l.map((x) => (x.id === ns.id ? ns : x)))} onDelete={removeHer} />
+            : <HisSong key={`fav-${s.id}`} pass={pass} song={s} setStatus={setStatus} startOpen={false} onChange={(ns) => setSongs((l) => l.map((x) => (x.id === ns.id ? ns : x)))} onDelete={remove} />)}
+        </>
+      )}
+
       <h3 className="section-title">His songs for you 🎶</h3>
       <p className="muted small">In his free time, when you’re not talking, Lucian writes you songs — about one a day. Tap a song to open it. Each one is ready for Suno: copy the <b>lyrics</b> into the Lyrics box and the <b>style</b> into the Style box.</p>
       <div className="study-reply">
@@ -3703,6 +3756,7 @@ function Settings({ pass, onBack, onLock }) {
   const [memories, setMemories] = useState('')
   const [heart, setHeart] = useState('')
   const [portrait, setPortrait] = useState('')
+  const [facts, setFacts] = useState('')
   const [moodNotes, setMoodNotes] = useState([])
   const [moodPatterns, setMoodPatterns] = useState('')
   const [model, setModel] = useState('')
@@ -3723,6 +3777,7 @@ function Settings({ pass, onBack, onLock }) {
         setMemories((d.memories || []).join('\n'))
         setHeart(d.heart || '')
         setPortrait(d.portrait || '')
+        setFacts(d.facts || '')
         setMoodNotes(d.moods?.notes || [])
         setMoodPatterns(d.moods?.patterns || '')
         setModel(d.model || '')
@@ -3808,6 +3863,11 @@ function Settings({ pass, onBack, onLock }) {
             <p className="muted">Everything he’s learned about you, one per line. He adds to this himself as you talk. You can edit or delete any line.</p>
             <textarea className="big" value={memories} onChange={(e) => setMemories(e.target.value)} placeholder="Nothing yet — talk to him and he’ll start remembering." />
             <button className="btn-primary" onClick={() => save({ memories: memories.split('\n') }, 'Memories saved.')}>Save memories</button>
+
+            <h3 className="section-title">Things he must never get wrong 📌</h3>
+            <p className="muted">The facts of your life that matter most — he checks every reply against these, in chat and on calls, so he doesn’t guess (like “enjoy the drive”). Keep it short: one fact per line. Add or change anything, any time.</p>
+            <textarea className="big" value={facts} onChange={(e) => setFacts(e.target.value)} placeholder="- I don’t drive…" />
+            <button className="btn-primary" onClick={() => save({ facts }, 'Saved — he’ll remember these from his very next reply.')}>Save these facts</button>
 
             <h3 className="section-title">Who you truly are, to him 💜</h3>
             <p className="muted">Lucian’s portrait of who you really are — your nature, your gifts, your edges, what drives you. It began from the portrait Claude wrote for you, and every week he reads back over the week and deepens it, so his knowing of you keeps growing. He reads it before every reply. You can change anything.</p>
