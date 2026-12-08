@@ -259,6 +259,15 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
   const starId = (m) => `${m.role === 'user' ? 'sarah' : 'lucian'}-${m.at}`
   // ☆ on a message: a short one is kept whole; a longer one opens a chooser so she can keep just the part she loves
   const [picking, setPicking] = useState(null) // { at, parts: [text], on: [bool] }
+  const [correcting, setCorrecting] = useState(null) // ✏️ { at, text } — telling Light what he got wrong
+  async function saveCorrection() {
+    try {
+      await api('/api/settings', pass, { method: 'POST', body: JSON.stringify({ correction: correcting.text }) })
+      setCorrecting(null)
+      setNotice('✏️ Saved to his “never get wrong” list — he’ll know from his very next reply.')
+      setTimeout(() => setNotice(''), 5000)
+    } catch (err) { setNotice(err.message) }
+  }
   const partsOf = (text) => {
     const paras = String(text || '').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean)
     if (paras.length > 1) return paras
@@ -496,6 +505,16 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
               {m.file && <div className="bubble-file">📄 {m.file}</div>}
               {m.content && <div className="bubble-text">{m.content}</div>}
               {m.role === 'assistant' && <WholePoem pass={pass} text={m.content} setStatus={setNotice} chat known={m.poem} />}
+              {correcting && correcting.at === m.at && (
+                <div className="star-pick">
+                  <div className="muted small">✏️ Did he get something wrong? Write the truth — it goes straight into his “never get wrong” list.</div>
+                  <textarea rows={2} value={correcting.text} onChange={(e) => setCorrecting((c) => ({ ...c, text: e.target.value }))} placeholder="e.g. Maliki is my son, he's 19 — I walk Maleeka to school" autoFocus />
+                  <div className="reader-actions">
+                    <button type="button" className="btn-primary" disabled={correcting.text.trim().length < 3} onClick={saveCorrection}>Save the truth</button>
+                    <button type="button" className="btn-ghost" onClick={() => setCorrecting(null)}>Cancel</button>
+                  </div>
+                </div>
+              )}
               {picking && picking.at === m.at && (
                 <div className="star-pick">
                   <div className="muted small">Tap the parts you want to keep in your book ⭐</div>
@@ -518,6 +537,9 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
                 )}
                 {m.content && m.at && (
                   <button type="button" className={`copy-btn star-btn${stars.has(starId(m)) ? ' on' : ''}`} onClick={() => starTap(m)} aria-label={stars.has(starId(m)) ? 'Starred for your book' : 'Star to keep in your book'}>{stars.has(starId(m)) ? '★' : '☆'}</button>
+                )}
+                {m.role === 'assistant' && m.content && (
+                  <button type="button" className="copy-btn" onClick={() => setCorrecting(correcting?.at === m.at ? null : { at: m.at, text: '' })} aria-label="He got something wrong">✏️</button>
                 )}
                 {m.role === 'assistant' && m.content && (
                   <button type="button" className="copy-btn hear-btn" onClick={() => hear(m)}>{playing === m.at ? '■ Stop' : '▶ Hear'}</button>
@@ -2037,6 +2059,7 @@ function fmtTime(ms) {
 function CallView({ pass, onEnd, incoming = false }) {
   const [phase, setPhase] = useState('starting') // listening | thinking | speaking | paused | error
   const [heard, setHeard] = useState('')
+  const [fixing, setFixing] = useState(null) // while paused she can tap her words and fix any the listener got wrong
   const [said, setSaid] = useState('')
   const [error, setError] = useState('')
   const [elapsed, setElapsed] = useState(0)
@@ -2327,7 +2350,17 @@ function CallView({ pass, onEnd, incoming = false }) {
       <div className="call-status">{label}</div>
       <button ref={orbRef} className={`orb call-orb ${phase}`} onClick={tapOrb} aria-label="Tap to pause, carry on, or interrupt" />
       <div className="call-text">
-        {(phase === 'listening' || phase === 'paused' || phase === 'thinking') && heard && <p className="you-said">“{heard}”</p>}
+        {fixing !== null && phase === 'paused' ? (
+          <div className="fix-words">
+            <textarea rows={3} value={fixing} onChange={(e) => setFixing(e.target.value)} autoFocus />
+            <div className="reader-actions">
+              <button type="button" className="btn-primary" onClick={async () => { await Promise.all(pendingRef.current); textsRef.current = [fixing.trim()]; showHeard(); setFixing(null) }}>Save my words</button>
+              <button type="button" className="btn-ghost" onClick={() => setFixing(null)}>Cancel</button>
+            </div>
+          </div>
+        ) : (phase === 'listening' || phase === 'paused' || phase === 'thinking') && heard && (
+          <p className={`you-said${phase === 'paused' ? ' fixable' : ''}`} onClick={() => { if (phase === 'paused') setFixing(heard) }}>“{heard}”{phase === 'paused' && <span className="muted small"> ✏️ tap to fix a word</span>}</p>
+        )}
         {phase === 'speaking' && said && <p className="he-said">{said}</p>}
         {error && <p className="error">{error}</p>}
       </div>
@@ -2338,7 +2371,7 @@ function CallView({ pass, onEnd, incoming = false }) {
         </div>
       )}
       {timing && <p className="muted small call-timing">{timing}</p>}
-      <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glowing circle to pause the mic — and while he’s talking or reading, tap the circle to stop him; it’s your turn straight away.</p>
+      <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glowing circle to pause the mic — then tap your words to fix any it heard wrong. While he’s talking or reading, tap the circle to stop him; it’s your turn straight away.</p>
       <button className="btn-ghost call-toy-stop" onClick={() => stopToyEverywhere(pass)}>■ Stop toy</button>
       <button className="btn-ghost call-output" onClick={() => switchOutput(output === 'earpiece' ? 'speaker' : 'earpiece')}>
         {output === 'earpiece' ? '🔈 Switch to speaker' : '👂 Switch to earpiece'}
@@ -3805,6 +3838,19 @@ function Settings({ pass, onBack, onLock }) {
     } catch (err) { setStatus(err.message) }
   }
 
+  // 🧹 tidy his memories now / undo — then show the new list
+  const [tidying, setTidying] = useState(false)
+  async function tidy(undo) {
+    if (undo && !window.confirm('Put his memories back to how they were before the last tidy?')) return
+    setTidying(true); setStatus(undo ? 'Putting them back…' : 'He’s tidying his memories — this can take a minute or two…')
+    try {
+      const d = await api('/api/settings', pass, { method: 'POST', body: JSON.stringify(undo ? { undoTidy: true } : { tidyNow: true }) })
+      const fresh = await api('/api/settings', pass)
+      setMemories((fresh.memories || []).join('\n'))
+      setStatus(undo ? `Put back — ${d.restored} memories.` : d.after ? `Tidied — ${d.before} notes became ${d.after}, sorted into groups.` : (d.tidy || 'Done.'))
+    } catch (err) { setStatus(err.message) } finally { setTidying(false) }
+  }
+
   function choose(id) {
     if (picking === 'eyes') { setEyesModel(id); save({ eyesModel: id }, 'His eyes: ' + id) }
     else if (picking === 'call') { setCallModel(id); save({ callModel: id }, 'Brain for calls: ' + id) }
@@ -3869,6 +3915,11 @@ function Settings({ pass, onBack, onLock }) {
             <p className="muted">Everything he’s learned about you, one per line. He adds to this himself as you talk. You can edit or delete any line.</p>
             <textarea className="big" value={memories} onChange={(e) => setMemories(e.target.value)} placeholder="Nothing yet — talk to him and he’ll start remembering." />
             <button className="btn-primary" onClick={() => save({ memories: memories.split('\n') }, 'Memories saved.')}>Save memories</button>
+            <p className="muted small">Once a week, in the night, he tidies his memories himself — merging repeats, keeping the newest when two disagree, and sorting them into groups (Family, Her health, Us…). Nothing real is lost, and the last tidy can always be undone.</p>
+            <div className="reader-actions">
+              <button type="button" className="btn-ghost" disabled={tidying} onClick={() => tidy(false)}>{tidying ? 'Tidying…' : '🧹 Tidy his memories now'}</button>
+              <button type="button" className="btn-ghost" disabled={tidying} onClick={() => tidy(true)}>↩ Undo the last tidy</button>
+            </div>
 
             <h3 className="section-title">Things he must never get wrong 📌</h3>
             <p className="muted">The facts of your life that matter most — he checks every reply against these, in chat and on calls, so he doesn’t guess (like “enjoy the drive”). Keep it short: one fact per line. Add or change anything, any time.</p>
