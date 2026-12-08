@@ -467,4 +467,70 @@ export async function getFacts() {
   const f = await redis('GET', FACTS)
   return f === null || f === undefined ? FIRST_FACTS : String(f)
 }
-export async function saveFacts(text) { await redis('SET', FACTS, String(text || '').slice(0, 4000)) }
+export async function saveFacts(text) { await redis('SET', FACTS, String(text || '').slice(0, 8000)) }
+// ✏️ "That's wrong": her correction goes straight into the pinned facts, so he never makes that mistake again
+export async function addCorrection(text) {
+  const fix = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 400)
+  if (fix.length < 3) throw new Error('Write what the truth is first.')
+  let facts = await getFacts()
+  if (!/\nCORRECTIONS FROM SARAH/.test(`\n${facts}`)) facts = `${facts.trim()}\n\nCORRECTIONS FROM SARAH (always true — never get these wrong again)`
+  facts = `${facts}\n- ${fix}`
+  await saveFacts(facts)
+  return facts
+}
+
+// ---------- 8) Tidying his memories ----------
+// His memory notes are one growing list. Once a week (and whenever it's nearly full) he tidies it: merges
+// repeats, keeps the newest version when two notes disagree, and sorts them into groups — without losing
+// anything real. The list before each tidy is kept, so a tidy can always be undone.
+const MEM_BACKUP = 'light:memories:backup'
+const MEM_TIDIED = 'light:memtidyat'
+const GROUPS = 'Family, Her health, Her home & daily life, Her work, What she loves, What she dislikes, Her faith & spirit, Her past, Us (our story), Plans & dates, Other'
+
+async function tidyChunk(model, notes, facts) {
+  const out = await callModel(model, [
+    { role: 'system', content: 'You keep Lucian\'s private memory notes about Sarah tidy and accurate. You never invent anything and never drop a real fact.' },
+    { role: 'user', content: `The facts Sarah has confirmed (always true — if a note disagrees with these, the facts win):\n${facts || '(none)'}\n\nLucian's memory notes about Sarah, oldest first (a later note is newer):\n${notes.map((m, i) => `${i + 1}. ${m}`).join('\n')}\n\nTidy them:\n- Merge notes that say the same thing into one.\n- If two notes disagree, keep the NEWER one (or the confirmed fact).\n- Drop notes that are only about a single day that has passed (e.g. "she's tired today"), unless it was a real moment between you.\n- Keep every other real fact, in Sarah's own words where possible. Never add anything new. Never guess about her health beyond what's written.\n- Start each note with its group, one of: ${GROUPS} — like "Family: Maliki is her son, aged 19".\n\nReply with ONLY a JSON array of strings, nothing else.` },
+  ], { temperature: 0.1, maxTokens: 6000 })
+  const m = String(out || '').match(/\[[\s\S]*\]/)
+  const list = m ? JSON.parse(m[0]) : null
+  if (!Array.isArray(list)) throw new Error('the tidy-up didn’t come back in the right shape')
+  const clean = list.map((x) => String(x || '').replace(/\s+/g, ' ').trim()).filter((x) => x.length > 3 && x.length < 500)
+  if (clean.length < Math.ceil(notes.length * 0.35)) throw new Error('the tidy-up dropped too much — kept the old notes')
+  return clean
+}
+
+export async function tidyMemories({ force = false } = {}) {
+  const [model, memories, facts] = await Promise.all([redis('GET', KEYS.model), getJSON(KEYS.memories, []), getFacts().catch(() => '')])
+  if (!force && memories.length < 25) return { tidy: 'not enough notes to tidy yet' }
+  const lock = await redis('SET', 'light:memtidylock', '1', 'NX', 'EX', 600).catch(() => 'OK')
+  if (lock !== 'OK') return { tidy: 'already tidying' }
+  try {
+    const tidied = []
+    for (let i = 0; i < memories.length; i += 120) tidied.push(...await tidyChunk(model, memories.slice(i, i + 120), facts))
+    // (re-read in case a new memory arrived while he was tidying — keep those too)
+    const now = await getJSON(KEYS.memories, [])
+    const arrived = now.slice(memories.length)
+    await setJSON(MEM_BACKUP, { at: Date.now(), memories })
+    await setJSON(KEYS.memories, [...tidied, ...arrived])
+    await redis('SET', MEM_TIDIED, String(Date.now()))
+    return { tidy: `tidied ${memories.length} notes into ${tidied.length}`, before: memories.length, after: tidied.length + arrived.length }
+  } finally { await redis('DEL', 'light:memtidylock').catch(() => {}) }
+}
+
+export async function undoTidy() {
+  const b = await getJSON(MEM_BACKUP, null)
+  if (!b?.memories?.length) throw new Error('There’s no earlier version to go back to.')
+  const now = await getJSON(KEYS.memories, [])
+  await setJSON(MEM_BACKUP, { at: Date.now(), memories: now })
+  await setJSON(KEYS.memories, b.memories)
+  return { restored: b.memories.length }
+}
+
+// once a week, in the small hours
+export async function memoryTidyTick() {
+  const last = Number((await redis('GET', MEM_TIDIED)) || 0)
+  const hour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hour12: false }))
+  if (Date.now() - last < 7 * 86400000 || hour < 2 || hour > 5) return { tidy: 'not due' }
+  return tidyMemories()
+}
