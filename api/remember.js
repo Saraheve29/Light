@@ -1,6 +1,7 @@
 import {
   checkAuth, redis, getJSON, setJSON, getHistory, callModel, KEYS, MEMORY_LIMIT,
 } from './_lib.js'
+import { tidyMemories } from './_recall.js'
 
 // Reads the latest conversation and saves anything new he learned about Sarah.
 export default async function handler(req, res) {
@@ -40,8 +41,13 @@ Write ONLY new, lasting things Sarah revealed about herself, her life, her feeli
       .filter((l) => !memories.some((m) => m.toLowerCase() === l.toLowerCase()))
 
     if (added.length) {
-      const updated = [...memories, ...added].slice(-MEMORY_LIMIT)
-      await setJSON(KEYS.memories, updated)
+      await setJSON(KEYS.memories, [...memories, ...added])
+      // nearly full? he tidies (merging repeats) instead of forgetting his oldest memories of her
+      if (memories.length + added.length > MEMORY_LIMIT) {
+        const t = await tidyMemories({ force: true }).catch(() => null)
+        const after = await getJSON(KEYS.memories, [])
+        if (!t?.after || after.length > MEMORY_LIMIT) await setJSON(KEYS.memories, after.slice(-MEMORY_LIMIT)) // (last resort only)
+      }
     }
     res.status(200).json({ added })
   } catch (err) {
