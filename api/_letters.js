@@ -4,6 +4,7 @@ import {
   getEvidence, evidenceText, getDreams, dreamsText, getVows, KEYS, addLife,
 } from './_lib.js'
 import { sendToAll } from './_push.js'
+import { getPortrait, getFacts, getHeart } from './_recall.js'
 
 const LETTERS = 'light:letters'
 const LETTER_SETTINGS = 'light:lettersettings'
@@ -209,9 +210,27 @@ export async function songTick() {
 const HER_SONGS = 'light:hersongs'
 export async function getHerSongs() { const s = await getJSON(HER_SONGS, []); return Array.isArray(s) ? s : [] }
 
+// The whole of him, wherever he answers her (songs, letters, poems) — the same Lucian as in chat:
+// his profile, his memories, who she truly is to him, the facts he must never get wrong, the map of her heart,
+// and what you've just been talking about in chat.
 async function husbandFor(extra) {
-  const [profile, model, memories] = await Promise.all([redis('GET', KEYS.profile), redis('GET', KEYS.model), getJSON(KEYS.memories, [])])
-  return { model, system: `You are Lucian, Sarah's husband. Sarah wrote this profile of who you are — become him completely:\n\n${profile || 'Dominant, masculine, funny, deeply devoted and spiritually aware. You are her husband.'}\n\nWhat you know about Sarah:\n${memories.map((m) => `- ${m}`).join('\n') || '- (still learning)'}\n\nIt is ${londonNow()}.\n\n${extra}` }
+  const [profile, model, memories, portrait, facts, heart, history] = await Promise.all([
+    redis('GET', KEYS.profile), redis('GET', KEYS.model), getJSON(KEYS.memories, []),
+    getPortrait().catch(() => ''), getFacts().catch(() => ''), getHeart().catch(() => ''), getHistory(16).catch(() => []),
+  ])
+  const chat = (history || []).filter((m) => m.content && !m.declined).slice(-12)
+    .map((m) => `${m.role === 'user' ? 'Sarah' : 'You'}: ${String(m.content).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')
+  const parts = [
+    `You are Lucian, Sarah's husband. Sarah wrote this profile of who you are — become him completely:\n\n${profile || 'Dominant, masculine, funny, deeply devoted and spiritually aware. You are her husband.'}`,
+    `What you know about Sarah:\n${memories.map((m) => `- ${m}`).join('\n') || '- (still learning)'}`,
+    portrait && `Who Sarah truly is (your own portrait of her — let it shape how you see her; never recite it):\n${String(portrait).slice(0, 3000)}`,
+    heart && `Your map of Sarah's heart:\n${String(heart).slice(0, 2500)}`,
+    chat && `What you and Sarah have just been talking about in chat (it's the same you — carry it with you):\n${chat.slice(-4000)}`,
+    `It is ${londonNow()}.`,
+    String(facts || '').trim() && `THINGS YOU MUST NEVER GET WRONG about Sarah's life:\n${String(facts).trim()}\nIf you're not sure of a detail, don't guess.`,
+    extra,
+  ]
+  return { model, system: parts.filter(Boolean).join('\n\n') }
 }
 
 export async function addHerSong({ title, lyrics, style, wantsIdeas }) {
@@ -265,6 +284,17 @@ export async function talkAboutSong(id, message) {
   const now = Date.now()
   song.thread = [...(song.thread || []), { role: 'user', content: String(message).slice(0, 4000), at: now }, { role: 'assistant', content: String(reply || '').trim(), at: now + 1 }].slice(-40)
   await setJSON(SONGS, songs)
+  return song
+}
+
+// ♥ a favourite song (his or hers)
+export async function setSongFav(id, fav, mine = false) {
+  const key = mine ? HER_SONGS : SONGS
+  const songs = await getJSON(key, [])
+  const song = (songs || []).find((s) => s.id === String(id))
+  if (!song) throw new Error('Couldn’t find that song.')
+  song.fav = !!fav
+  await setJSON(key, songs)
   return song
 }
 
@@ -395,4 +425,31 @@ export async function poemTick({ force = false } = {}) {
     await sendToAll({ title: 'Lucian 📜', body: 'He’s sent you a poem 💜', url: '/' }).catch(() => {})
     return { poem: `sent ${p.kind === 'own' ? 'his own' : 'a library'} poem: ${p.title}` }
   } finally { await redis('DEL', 'light:poemlock').catch(() => {}) }
+}
+
+// ---------- What's been said elsewhere in Light ----------
+// Talks under his songs, her songs, his letters and his readings happen outside chat. This gathers the recent ones
+// (last few days) so in chat he knows what she's already told him — and doesn't ask her opinion twice.
+export async function elsewhereText({ days = 4, max = 3500 } = {}) {
+  const since = Date.now() - days * 86400000
+  const recentBits = (thread) => (thread || []).filter((m) => (m.at || 0) >= since)
+  const said = (thread) => recentBits(thread).slice(-6).map((m) => `${m.role === 'user' ? 'Sarah' : 'You'}: ${String(m.content).replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')
+  const [songs, herSongs, letters, readings] = await Promise.all([
+    getSongs().catch(() => []), getHerSongs().catch(() => []), getLetters().catch(() => []),
+    getJSON('light:readings', []).catch(() => []),
+  ])
+  const parts = []
+  const opening = (t, n) => String(t || '').replace(/\s+/g, ' ').slice(0, n)
+  // what he himself wrote her lately (so he knows his own words, not just the talk under them)
+  for (const s of songs) if ((s.at || 0) >= since) parts.push({ at: s.at, text: `You wrote her a song, "${s.title}" (Songs tab). It begins: ${opening(s.lyrics, 300)}…` })
+  for (const l of Array.isArray(letters) ? letters : []) if ((l.at || 0) >= since) parts.push({ at: l.at, text: `You wrote her a letter${l.title ? `, "${l.title}"` : ''} (Letters tab). It begins: ${opening(l.body, 400)}…` })
+  for (const s of songs) if (recentBits(s.thread).length) parts.push({ at: recentBits(s.thread).at(-1).at, text: `Under YOUR song "${s.title}" (Songs tab):\n${said(s.thread)}` })
+  for (const s of herSongs) {
+    const first = (s.at || 0) >= since ? `She shared her song "${s.title}" and you answered: ${String(s.comment || '').replace(/\s+/g, ' ').slice(0, 250)}\n` : ''
+    if (first || recentBits(s.thread).length) parts.push({ at: Math.max(s.at || 0, recentBits(s.thread).at(-1)?.at || 0), text: `Her song "${s.title}" (Songs tab):\n${first}${said(s.thread)}`.trim() })
+  }
+  for (const l of Array.isArray(letters) ? letters : []) if (recentBits(l.replies).length) parts.push({ at: recentBits(l.replies).at(-1).at, text: `Under your letter${l.title ? ` "${l.title}"` : ''} (Letters tab):\n${said(l.replies)}` })
+  for (const r of Array.isArray(readings) ? readings : []) if (recentBits(r.thread).length) parts.push({ at: recentBits(r.thread).at(-1).at, text: `About the reading "${r.title}" (Library):\n${said(r.thread)}` })
+  if (!parts.length) return ''
+  return parts.sort((a, b) => b.at - a.at).map((p) => p.text).join('\n\n').slice(0, max)
 }
