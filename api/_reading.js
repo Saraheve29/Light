@@ -273,8 +273,15 @@ export function readRequest(message) {
   const reread = /\bre-?read\b|\bwhere i fell asleep\b|\bfrom where i (fell|dropped) (asleep|off)\b|\bstart (it|that|the chapter) (over|again)\b/.test(m)
     || (/\bagain\b/.test(m) && /\b(that|it|the same|last night'?s|yesterday'?s|the last|that last) ?(chapter|one|bit|part|book)?\b.{0,20}\bagain\b|\b(same|last night'?s|yesterday'?s) (chapter|one|bit|part)\b/.test(m) && !/\bread (to )?(me|us) again\b/.test(m))
   if (reread) return { again: true }
-  if (/\b(keep|carry on|continue|go on)\b.{0,25}\bread|\bread(ing)?\b.{0,10}\b(more|on)\b|\bnext (page|bit|part|chapter|poem)\b|\b(another|the next) chapter\b/.test(m)) return { more: true }
-  const asks = /\b(can you|could you|would you|will you|please|lucian,?)\s+(please\s+)?read\b|\bread (me|to me|to us|us|for me)\b|^read\b|\brecite\b/.test(m)
+  // talking ABOUT reading, or about her own things — never a request ("I was reading…", "did you read my message",
+  // "read my song", "the next chapter of our lives")
+  if (/\b(i|i'?ve|i was|i am|i'?m|we|she|he|you) (was |were |have |has |had |been |just |already )*(read|reading)\b/.test(m) && !/\bread (me|to me|to us|us)\b/.test(m)) return null
+  if (/\bread (my|your|this|these|what i|what you|the message|the messages|it\?)/.test(m)) return null
+  if (/\b(chapter|page)s? (of|in) (our|my|your|his|her|their|life|lives|us)\b/.test(m)) return null
+  // carry on in the book: "keep reading", "carry on reading", "read on", "read me more", "next chapter please"
+  if ((/\b(keep|carry on|continue|go on) reading\b|\bread on\b|\bread (me )?(some )?more\b|\b(read|start) (me )?(the )?next chapter\b|^(the )?next chapter( please)?$|\banother chapter\b/.test(m))) return { more: true }
+  const asks = /\b(can you|could you|would you|will you|please|lucian,?)\s+(please\s+)?read (me|to me|to us|us|something|some|a |an |the |tonight|that again|it again)/.test(m)
+    || /\bread (me|to me|to us|us|for me)\b/.test(m) || /^read (me|to me|something|some|a |an |the |tonight|that|it again)/.test(m) || /\brecite\b/.test(m)
   if (!asks) return null
   // tonight's book from his shelf: "read me tonight's chapter", "our book", "a bedtime story", "the book"
   if (/\b(tonight'?s|our|bedtime|the|a) (book|chapter|story)\b/.test(m) && !/\b(of|by|called|from)\b/.test(m)) return { tonight: true }
