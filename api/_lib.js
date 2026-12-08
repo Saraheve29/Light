@@ -144,7 +144,7 @@ export function londonHour() {
 
 export const HISTORY_LIMIT = 4000 // messages kept in storage (he can search all of them)
 export const CONTEXT_MESSAGES = 30 // recent messages he reads each reply
-export const MEMORY_LIMIT = 80 // memory notes kept
+export const MEMORY_LIMIT = 300 // memory notes kept (when it's nearly full he tidies them, rather than forgetting the oldest)
 
 // ---------- Security ----------
 export function checkAuth(req, res) {
