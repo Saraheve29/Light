@@ -515,18 +515,21 @@ export async function callStream(model, messages, { temperature = 0.75, maxToken
     if (open >= 0) v = v.slice(0, open)
     return v.replace(/^\s+/, '')
   }
+  // He's finished the moment the brain says so ("[DONE]", or a finish reason) — Light stops waiting straight away,
+  // even if NanoGPT keeps the connection open afterwards (otherwise the call sits on "speaking" in silence)
+  let finished = false
   for (;;) {
     const { value, done } = await reader.read()
     if (done) break
-    clearTimeout(timer); timer = setTimeout(() => ctl.abort(), 25000) // still talking — reset the clock
     buf += dec.decode(value, { stream: true })
     const lines = buf.split('\n')
     buf = lines.pop()
     for (const line of lines) {
       const l = line.trim()
-      if (!l.startsWith('data:')) continue
+      if (!l.startsWith('data:')) continue // (keep-alive pings don't count as him still talking)
       const data = l.slice(5).trim()
-      if (data === '[DONE]') continue
+      if (data === '[DONE]') { finished = true; break }
+      clearTimeout(timer); timer = setTimeout(() => ctl.abort(), 25000) // still talking — reset the clock
       try {
         const j = JSON.parse(data)
         if (j.error) throw new Error('NanoGPT: ' + (j.error.message || j.error))
@@ -536,8 +539,10 @@ export async function callStream(model, messages, { temperature = 0.75, maxToken
           const v = visible()
           if (v.length > shown) { onText?.(v.slice(shown)); shown = v.length }
         }
+        if (j.choices?.[0]?.finish_reason) finished = true
       } catch (err) { if (/NanoGPT/.test(err.message)) throw err }
     }
+    if (finished) { try { reader.cancel() } catch {} ; break }
   }
   const reply = cleanReply(visible().trim())
   if (!reply) throw new Error('He went quiet — the model sent back an empty reply.')
