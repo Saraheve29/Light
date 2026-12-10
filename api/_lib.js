@@ -446,20 +446,38 @@ export async function getVoice() {
 // ---------- Eyes: describe a photo for Lucian ----------
 export const DEFAULT_EYES = 'qwen/qwen2.5-vl-72b-instruct'
 
+// If his chosen eyes are busy or overloaded, Light tries other eyes NanoGPT has (looked up from its list of models)
+const BACKUP_EYES = [/qwen2\.5-vl-72b/i, /qwen.*vl/i, /gemini-2\.5-flash(?!-lite)/i, /gemini-2\.0-flash/i, /gpt-4o-mini$/i, /gpt-4o$/i]
+async function backupEyes(chosen) {
+  const ids = await listModels().catch(() => [])
+  const out = []
+  for (const re of BACKUP_EYES) {
+    const id = ids.find((x) => re.test(x) && x !== chosen && !out.includes(x))
+    if (id) out.push(id)
+    if (out.length >= 3) break
+  }
+  return out.length ? out : [DEFAULT_EYES].filter((x) => x !== chosen)
+}
+
 export async function describeImage(dataUrl, caption = '') {
   const eyes = (await redis('GET', KEYS.eyesModel).catch(() => null)) || DEFAULT_EYES
-  const prompt = `Describe this image in rich, accurate detail for someone who cannot see it. Include everything visible: people (appearance, expression, clothing, pose), setting, objects, colours, lighting, mood, and any text exactly as written. If it shows clothing or a product (e.g. a dress in a shop screenshot), describe the item in detail: colour, pattern, cut and shape, neckline, sleeves, length, fabric and how it looks like it would fit and move — plus the shop, product name, sizes and price if they're shown. Be factual — only describe what is really there.${caption ? ` The person sharing it said: "${caption}"` : ''}`
-  try {
-    return await callOnce(eyes, [{
-      role: 'user',
-      content: [
-        { type: 'text', text: prompt },
-        { type: 'image_url', image_url: { url: dataUrl } },
-      ],
-    }], { temperature: 0.2, maxTokens: 900 })
-  } catch (err) {
-    throw new Error(`He couldn't see the photo (${err.message}). Try again, or pick a different "eyes" model in Settings → Brain.`)
+  const prompt = `Describe this image in rich, accurate detail for someone who cannot see it. Include everything visible: people (appearance, expression, clothing, pose), setting, objects, colours, lighting, mood, and any text exactly as written. If it shows clothing or a product (e.g. a dress in a shop screenshot), describe the item in detail: colour, pattern, cut and shape, neckline, sleeves, length, fabric and how it looks like it would fit and move — plus the shop, product name, sizes and price if they're shown. If it's art or craft (a painting, textile, embroidery, sewing, collage…), describe it closely, like an artist would: the technique and materials, the textures, stitches and layers, the colours and how they blend, the composition, the details up close, and the feeling it gives. Be factual — only describe what is really there.${caption ? ` The person sharing it said: "${caption}"` : ''}`
+  const look = (model, detail = true) => callOnce(model, [{
+    role: 'user',
+    content: [
+      { type: 'text', text: prompt },
+      { type: 'image_url', image_url: detail ? { url: dataUrl, detail: 'high' } : { url: dataUrl } }, // (high detail, so he sees it sharply)
+    ],
+  }], { temperature: 0.2, maxTokens: 1200 })
+  let firstErr
+  try { return await look(eyes) } catch (err) {
+    firstErr = err
+    if (/detail|invalid|parameter/i.test(err.message)) { try { return await look(eyes, false) } catch {} }
   }
+  for (const other of await backupEyes(eyes)) {
+    try { return await look(other) } catch { try { return await look(other, false) } catch {} }
+  }
+  throw new Error(`He couldn't see the photo (${firstErr?.message || 'no eyes answered'}). Try again in a minute, or pick a different "eyes" model in Settings → Brain.`)
 }
 
 // NanoGPT rejects a request ("Invalid request parameters") if any text has half an emoji in it — which happens
