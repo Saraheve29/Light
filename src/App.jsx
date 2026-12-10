@@ -179,7 +179,7 @@ async function prepareAttachment(file, many = false) {
   if (file.type.startsWith('image/')) {
     const img = await loadImage(file)
     // several photos at once are made a little smaller so they all fit in one message
-    return { kind: 'image', name: file.name, image: shrink(img, many ? 1024 : 1280, many ? 0.8 : 0.85), thumb: shrink(img, many ? 240 : 360, 0.6) }
+    return { kind: 'image', name: file.name, image: shrink(img, many ? 1024 : 1600, many ? 0.8 : 0.9), thumb: shrink(img, many ? 240 : 360, 0.6) }
   }
   if (file.type.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(file.name)) {
     if (file.size > 300000) throw new Error('That file is too big — try one under 300 KB.')
@@ -1959,11 +1959,23 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
       fetchUpTo()
       if (!src) continue
       await new Promise((resolve) => {
-        audio.onended = resolve
-        audio.onerror = resolve
+        // Safety: phones (especially with Bluetooth headphones) sometimes never say "finished" — so once the clip's
+        // real length has passed (plus a little), or it sits paused at the end, Light moves on by itself.
+        let done = false, guard = null, check = null
+        const finish = () => { if (done) return; done = true; clearTimeout(guard); clearInterval(check); audio.onended = audio.onerror = audio.onloadedmetadata = null; resolve() }
+        audio.onended = finish
+        audio.onerror = finish
+        audio.onloadedmetadata = () => {
+          const secs = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 60
+          clearTimeout(guard); guard = setTimeout(finish, (secs / (audio.playbackRate || 1)) * 1000 + 3000)
+        }
+        guard = setTimeout(finish, 90000) // (until the clip's length is known)
+        check = setInterval(() => {
+          if (Number.isFinite(audio.duration) && audio.duration > 0 && audio.currentTime >= audio.duration - 0.25 && (audio.paused || audio.ended)) finish()
+        }, 1000)
         audio.src = src
         if (!started) { started = true; onStart?.() }
-        audio.play().catch((err) => { if (!stopped) { stopped = true; onError?.(err) } resolve() })
+        audio.play().catch((err) => { if (!stopped) { stopped = true; onError?.(err) } finish() })
       })
       played++
     }
