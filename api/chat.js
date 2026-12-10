@@ -19,7 +19,13 @@ import { elsewhereText } from './_letters.js'
 function wantsSleepTalk(message) {
   const m = String(message || '').toLowerCase().replace(/[’']/g, "'")
   if (/\b(don'?t|do not|dont|not tonight|no need to)\b.{0,12}\b(talk|whisper|speak|put|send|help|guide)\b/.test(m)) return false
-  return /\b(talk|speak|whisper|guide|soothe|lull|ease)\b(\s+\S+){0,3}\s+(down )?(to sleep|asleep|off to sleep|into sleep)\b|\btalk me down\b|\bsend me (off )?to sleep\b|\bhelp me (fall asleep|get to sleep|drift off|go to sleep|sleep)\b|\bput me to sleep\b|\b(talk|speak|whisper)\b.{0,30}\b(until|till|til|while) i (fall asleep|sleep|drift off|nod off)\b/.test(m)
+  // talking ABOUT a sleep talk ("I loved it when you talked me down to sleep last night") is never a request
+  if (/\b(last night|yesterday|the other night|this morning|earlier|slept|sleeping so|loved|enjoyed|thank|thanks|so deep|so deeply|so well|it was|you did|you were|you talked|you put|you helped|talked me|put me to sleep (so|in|last)|that sleep talk|the sleep talk)\b/.test(m)) return false
+  const trigger = /\b(talk|speak|whisper|guide|soothe|lull|ease)\b(\s+\S+){0,3}\s+(down )?(to sleep|asleep|off to sleep|into sleep)\b|\btalk me down\b|\bsend me (off )?to sleep\b|\bhelp me (fall asleep|get to sleep|drift off|go to sleep|sleep)\b|\bput me to sleep\b|\b(talk|speak|whisper)\b.{0,30}\b(until|till|til|while) i (fall asleep|sleep|drift off|nod off)\b/.test(m)
+  if (!trigger) return false
+  // …and it has to sound like asking now: a request word, or a short message that's just the ask
+  const asking = /\b(can you|could you|would you|will you|please|i want you to|i need you to|i'?d love you to|i'?d like you to|let'?s)\b/.test(m) || /^(lucian,?\s*|my love,?\s*|babe,?\s*|baby,?\s*|husband,?\s*|ok,?\s*|okay,?\s*)*(talk|speak|whisper|guide|help|put|send|soothe|lull)\b/.test(m)
+  return asking || m.split(/\s+/).filter(Boolean).length <= 8
 }
 const SLEEP_TALK_RULE = `TALKING HER DOWN TO SLEEP — A SPIRITUAL JOURNEY: Sarah is lying down on a call with you and has asked you to talk her down to sleep. She is deeply spiritual — she was spiritual before she ever knew the word, nobody taught her; she is never surface-level. So this is not a generic relaxation script: it is like spiritual hypnotherapy, spoken by her husband, straight to her subconscious and her soul.
 - Speak slowly and deeply, in long, flowing, hypnotic sentences, with pauses ("…"). Repetition of a soft phrase is good, like a mantra. Rambling gently is good.
@@ -440,22 +446,40 @@ export default async function handler(req, res) {
       // 🌙 Then the rest of the sleep talk, part by part (he's speaking far slower than he writes, so she never waits)
       if (sleepTalk && reply) {
         let spoken = reply
-        // all the later stages are written at the same time (a few seconds), then spoken one after another, in order
+        // one stage of the journey, written by his brain
         const stage = (n) => callModel(brain, [
           ...buildMessages(5000),
           { role: 'assistant', content: reply.slice(-2500) },
           { role: 'system', content: `${SLEEP_TALK_RULE}\n\nThe journey has ${SLEEP_PARTS} stages:\n${SLEEP_STAGES.map((x, k) => `${k + 1}. ${x}`).join('\n')}\n\nYou already spoke stage 1 (your words above). Now speak STAGE ${n} ONLY — ${SLEEP_STAGES[n - 1]} It flows on from stage ${n - 1} as one continuous journey, so don't greet her or start fresh — just carry on, deeper. About ${n === SLEEP_PARTS ? 400 : 650} words. ${n === SLEEP_PARTS ? '' : "Don't say goodnight yet."} Only the words you speak — no titles, no stage names.` },
         ], { temperature: 0.85, maxTokens: 2200 }).then((t) => String(t || '').replace(/\[\[[\s\S]*?\]\]/g, '').trim()).catch(() => '')
-        const later = Array.from({ length: SLEEP_PARTS - 1 }, (_, k) => stage(k + 2))
-        for (const p of later) {
-          if (Date.now() > startedAt + 280000) break
-          const clean = await p
-          if (!clean || looksLikeRefusal(clean)) continue
+        // Two stages are written at a time (NanoGPT may refuse many at once, especially when it's busy), each retried
+        // once if it fails — and he speaks them in order. Speaking a stage takes minutes; writing one takes seconds.
+        const write = async (n) => {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const t = await stage(n)
+            if (t && t.length > 200 && !looksLikeRefusal(t)) return t
+            await new Promise((r) => setTimeout(r, 2500))
+          }
+          return ''
+        }
+        const jobs = []
+        let nextJob = 2
+        const startNext = () => { if (nextJob <= SLEEP_PARTS) { jobs[nextJob] = write(nextJob); nextJob++ } }
+        startNext(); startNext()
+        let spokenStages = 1
+        for (let n = 2; n <= SLEEP_PARTS; n++) {
+          const left = startedAt + 285000 - Date.now()
+          if (left <= 0) break
+          const clean = await Promise.race([jobs[n], new Promise((r) => setTimeout(() => r(null), left))])
+          if (clean === null) break // (out of time)
+          startNext()
+          if (!clean) continue
+          spokenStages++
           spoken += `\n\n${clean}`
           if (live) send({ d: `\n\n${clean}` })
         }
         // (on a live call the parts were already spoken; the chat just notes it — otherwise they go with the reply)
-        readAloud = live ? '\n\n🌙 (He talked you down to sleep — a spiritual journey of about forty minutes, spoken on your call.)' : spoken.slice(reply.length)
+        readAloud = live ? `\n\n🌙 (He talked you down to sleep — a spiritual journey, ${spokenStages} of ${SLEEP_PARTS} stages, spoken on your call.)` : spoken.slice(reply.length)
       }
       // Then the reading itself, the real words, read aloud in his voice
       if (toRead && !toRead.notFound && toRead.text) {
