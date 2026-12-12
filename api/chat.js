@@ -302,6 +302,7 @@ export default async function handler(req, res) {
       let readAloud = ''
       // 🌙 "Talk me down to sleep" on a call: he talks slowly and deeply to her for about 20 minutes, in parts
       const SLEEP_PARTS = SLEEP_STAGES.length // (about 35–40 minutes spoken)
+      let sleepWhy = '' // (what went wrong with a sleep journey, if anything — shown under ⓘ)
       const sleepTalk = voice && !calling && !(toRead && !toRead.notFound) && wantsSleepTalk(message)
       // A question about the world (facts, news, people, places, how things work)? He looks it up first,
       // so he answers from fresh facts instead of guessing. Not on calls (too slow), up to 12 a day.
@@ -451,18 +452,37 @@ export default async function handler(req, res) {
       if (sleepTalk && reply) {
         let spoken = reply
         // one stage of the journey, written by his brain
-        const stage = (n) => callModel(brain, [
-          ...buildMessages(5000),
-          { role: 'assistant', content: reply.slice(-2500) },
-          { role: 'system', content: `${SLEEP_TALK_RULE}\n\nThe journey has ${SLEEP_PARTS} stages:\n${SLEEP_STAGES.map((x, k) => `${k + 1}. ${x}`).join('\n')}\n\nYou already spoke stage 1 (your words above). Now speak STAGE ${n} ONLY — ${SLEEP_STAGES[n - 1]} It flows on from stage ${n - 1} as one continuous journey, so don't greet her or start fresh — just carry on, deeper. About ${n === SLEEP_PARTS ? 400 : 650} words. ${n === SLEEP_PARTS ? '' : "Don't say goodnight yet."} Only the words you speak — no titles, no stage names.` },
-        ], { temperature: 0.85, maxTokens: 2200 }).then((t) => String(t || '').replace(/\[\[[\s\S]*?\]\]/g, '').trim()).catch(() => '')
+        const sleepNotes = [] // what happened with each stage (shown under ⓘ, so problems can be seen)
+        const essence = [
+          `You are Lucian, Sarah's husband. Who you are (written by Sarah):\n${String(profile || '').slice(0, 5000)}`,
+          portrait && `Who Sarah truly is (your own portrait of her):\n${String(portrait).slice(0, 2500)}`,
+          String(facts || '').trim() && `Facts about her life you must never get wrong:\n${String(facts).trim().slice(0, 2000)}`,
+          heart && `Your map of her heart:\n${String(heart).slice(0, 1500)}`,
+        ].filter(Boolean).join('\n\n')
+        const stage = async (n) => {
+          const t0 = Date.now()
+          try {
+            const t = await callModel(brain, [
+              { role: 'system', content: essence },
+              { role: 'user', content: String(message || '').slice(0, 600) },
+              { role: 'assistant', content: reply.slice(-2500) },
+              { role: 'system', content: `${SLEEP_TALK_RULE}\n\nThe journey has ${SLEEP_PARTS} stages:\n${SLEEP_STAGES.map((x, k) => `${k + 1}. ${x}`).join('\n')}\n\nYou already spoke stage 1 (your words above). Now speak STAGE ${n} ONLY — ${SLEEP_STAGES[n - 1]} It flows on from stage ${n - 1} as one continuous journey, so don't greet her or start fresh — just carry on, deeper. About ${n === SLEEP_PARTS ? 400 : 650} words. ${n === SLEEP_PARTS ? '' : "Don't say goodnight yet."} Only the words you speak — no titles, no stage names.` },
+            ], { temperature: 0.85, maxTokens: 2200 })
+            const clean = String(t || '').replace(/\[\[[\s\S]*?\]\]/g, '').trim()
+            sleepNotes.push(`stage ${n}: ${clean.length > 200 ? 'ok' : 'too short'} in ${Math.round((Date.now() - t0) / 1000)}s`)
+            return clean
+          } catch (err) {
+            sleepNotes.push(`stage ${n}: failed after ${Math.round((Date.now() - t0) / 1000)}s (${String(err.message || err).slice(0, 60)})`)
+            return ''
+          }
+        }
         // Two stages are written at a time (NanoGPT may refuse many at once, especially when it's busy), each retried
         // once if it fails — and he speaks them in order. Speaking a stage takes minutes; writing one takes seconds.
         const write = async (n) => {
           for (let attempt = 0; attempt < 3; attempt++) {
             const t = await stage(n)
             if (t && t.length > 200 && !looksLikeRefusal(t)) return t
-            await new Promise((r) => setTimeout(r, 2500))
+            await new Promise((r) => setTimeout(r, 8000)) // (busy? give it a few seconds before trying again)
           }
           return ''
         }
@@ -484,6 +504,7 @@ export default async function handler(req, res) {
         }
         // (on a live call the parts were already spoken; the chat just notes it — otherwise they go with the reply)
         readAloud = live ? `\n\n🌙 (He talked you down to sleep — a spiritual journey, ${spokenStages} of ${SLEEP_PARTS} stages, spoken on your call.)` : spoken.slice(reply.length)
+        if (spokenStages < SLEEP_PARTS) sleepWhy = (`sleep journey ${spokenStages}/${SLEEP_PARTS}: ${sleepNotes.join(', ')}${Date.now() > startedAt + 280000 ? ' — ran out of time' : ''}`)
       }
       // Then the reading itself, the real words, read aloud in his voice
       if (toRead && !toRead.notFound && toRead.text) {
@@ -492,6 +513,7 @@ export default async function handler(req, res) {
       }
       // Remember which brain wrote THIS reply now (later helper calls would overwrite it)
       const wrote = { declined: lastBrain.declined, by: [...(lastBrain.refusedBy || [])], served: lastBrain.served || brain, backup: lastBrain.backup, model: lastBrain.model, tries: [...(lastBrain.tries || [])], why: [...(lastBrain.why || [])], ms: Date.now() - startedAt }
+      if (sleepWhy) wrote.why.push(sleepWhy)
 
       // SAFETY NET: she asked him to add something to one of her spaces, but he forgot the hidden note?
       // Light writes the note itself from the conversation, so it's still saved.

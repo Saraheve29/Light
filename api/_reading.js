@@ -5,7 +5,7 @@
 // telling, so the old language never gets in the way. The words always come from a real library (Wikipedia, arXiv,
 // Wikisource, Project Gutenberg) — he never writes them from memory.
 import { redis, getJSON, setJSON, callModel, londonNow, addLife, getHistory, KEYS, looksLikeRefusal } from './_lib.js'
-import { findBook, loadBookText, findChapters, bookPage, findLongArticle } from './_sources.js'
+import { findBook, loadBookText, findChapters, bookPage, findLongArticle, firstPagePos } from './_sources.js'
 import { getHeart } from './_recall.js'
 
 const READINGS = 'light:readings'
@@ -304,7 +304,8 @@ export function readRequest(message) {
 async function loadCallBook(state) {
   const text = await loadBookText(state.book)
   const chapters = findChapters(text)
-  const start = Math.max(0, state.pos || 0)
+  // a new book: skip the title page and contents, straight to the first real chapter
+  const start = state.pos ? Math.max(0, state.pos) : firstPagePos(text, chapters)
   const next = chapters.find((c) => c.pos > start + 200)
   const chapterEnd = next ? next.pos : text.length
   let end = Math.min(chapterEnd, start + (next ? 30000 : 15000))

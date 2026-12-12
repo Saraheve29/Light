@@ -154,7 +154,7 @@ export async function loadBookText(book) {
 
 // Finds chapter headings (CHAPTER I, Book Two, STAVE ONE…). Returns [] when a book has none we can recognise.
 export function findChapters(text) {
-  const re = /^[ \t]*((?:CHAPTER|Chapter|BOOK|Book|PART|Part|STAVE|Stave|ACT|Act|LETTER|Letter|VOLUME|Volume)[ \t]+(?:[IVXLCDM]+|\d+|[A-Za-z]+)\b[^\n]{0,60})[ \t]*$/gm
+  const re = /^[ \t]*((?:CHAPTER|Chapter|BOOK|Book|PART|Part|STAVE|Stave|ACT|Act|LETTER|Letter|VOLUME|Volume|LECTURE|Lecture|DISCOURSE|Discourse|SERMON|Sermon|CANTO|Canto|ESSAY|Essay)[ \t]+(?:[IVXLCDM]+|\d+|[A-Za-z]+)\b[^\n]{0,60})[ \t]*$/gm
   const found = []
   let m
   while ((m = re.exec(text))) found.push({ title: m[1].trim().replace(/\s+/g, ' '), pos: m.index })
@@ -163,11 +163,37 @@ export function findChapters(text) {
   return real.length >= 3 ? real.slice(0, 150) : []
 }
 
+// Where the real reading begins — past the title page, contents list and other front pages:
+// the first real chapter, or (if the book has no chapter headings) the first real paragraph of writing
+export function firstPagePos(text, chapters = findChapters(text)) {
+  const limit = text.length * 0.25 // (never skip more than a quarter of a book)
+  if (chapters.length && chapters[0].pos < limit) return chapters[0].pos
+  const re = /\n\s*\n/g
+  let at = 0, m
+  const blocks = []
+  while ((m = re.exec(text))) { blocks.push({ pos: at, text: text.slice(at, m.index) }); at = m.index + m[0].length }
+  blocks.push({ pos: at, text: text.slice(at) })
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]
+    if (b.pos > limit) break
+    const lines = b.text.split('\n').filter((l) => l.trim())
+    const avg = lines.length ? b.text.replace(/\s+/g, ' ').length / lines.length : 0
+    if (b.text.replace(/\s+/g, ' ').trim().length >= 300 && avg >= 45 && !/contents|project gutenberg|transcriber|produced by|copyright/i.test(b.text)) {
+      // include a short heading just before it ("INTRODUCTION", "THE FIRST DISCOURSE")
+      const prev = blocks[i - 1]
+      return prev && prev.text.trim().length < 80 && !/contents/i.test(prev.text) ? prev.pos : b.pos
+    }
+  }
+  return 0
+}
+
 // One page of a book (about 5,000 characters) starting at pos, plus where the next / previous page begin
+// (starting from the very beginning skips the front pages)
 export function bookPage(text, wanted, chapters = findChapters(text)) {
-  const pos = Math.min(Math.max(0, Number(wanted) || 0), Math.max(0, text.length - 1))
+  const first = !Number(wanted) ? firstPagePos(text, chapters) : 0
+  const pos = Math.min(Math.max(0, Number(wanted) || first), Math.max(0, text.length - 1))
   let start = pos
-  if (start > 0) { const n = text.indexOf(' ', start); if (n >= 0 && n - start < 40) start = n + 1 } // never open mid-word
+  if (start > 0 && /\w/.test(text[start - 1] || '') && /\w/.test(text[start] || '')) { const n = text.indexOf(' ', start); if (n >= 0 && n - start < 40) start = n + 1 } // never open mid-word (only when really mid-word)
   const chunk = text.slice(start, start + CHUNK)
   const nl = chunk.lastIndexOf('\n\n')
   const end = start + CHUNK >= text.length ? chunk.length : (nl > CHUNK * 0.6 ? nl : chunk.lastIndexOf(' '))
@@ -178,7 +204,7 @@ export function bookPage(text, wanted, chapters = findChapters(text)) {
   // does this page reach the end of a chapter, or of the whole book?
   const end_ = nextPos === null ? 'book' : idx >= 0 && next && nextPos >= next.pos ? 'chapter' : ''
   return {
-    text: page.trim(), pos: start, nextPos, prevPos: start > 0 ? Math.max(0, start - CHUNK) : null,
+    text: page.trim(), pos: start, nextPos, prevPos: start > first && start > 0 ? Math.max(first, start - CHUNK) : null,
     total: text.length, chapter: idx >= 0 ? chapters[idx].title : '', end: end_,
   }
 }
