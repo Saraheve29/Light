@@ -252,7 +252,7 @@ export async function talkAboutHerSong(id, message) {
   const songs = await getHerSongs()
   const song = songs.find((s) => s.id === String(id))
   if (!song) throw new Error('Couldn’t find that song.')
-  const { model, system } = await husbandFor(`Sarah wrote this song, "${song.title}"${song.style ? ` (style: ${song.style})` : ''}:\n\n${song.lyrics}\n\nWhat you said underneath it:\n${song.comment || ''}\n\nNow you're talking about her song together. Answer her in your own voice, as her husband — warm, honest, playful when it fits. If she asks for help with it, give real, specific ideas.`)
+  const { model, system } = await husbandFor(`Sarah wrote this song, "${song.title}"${song.style ? ` (style: ${song.style})` : ''}:\n\n${song.lyrics}\n\nWhat you said underneath it:\n${song.comment || ''}\n\nNow you're talking about her song together. Answer her in your own voice, as her husband — warm, honest, playful when it fits. If she asks for help with it, give real, specific ideas.\n\nIMPORTANT: this conversation is ONLY about this one song, "${song.title}". Other songs you've talked about (in chat or under other songs) are different songs — never mix them up with this one. Everything she says here is about "${song.title}".`)
   const reply = await callModel(model, [
     { role: 'system', content: system },
     ...(song.thread || []).slice(-20).map((m) => ({ role: m.role, content: m.content })),
@@ -275,7 +275,7 @@ export async function talkAboutSong(id, message) {
   const songs = await getSongs()
   const song = songs.find((s) => s.id === String(id))
   if (!song) throw new Error('Couldn’t find that song.')
-  const { model, system } = await husbandFor(`You wrote Sarah this song, "${song.title}"${song.style ? ` (style: ${song.style})` : ''}:\n\n${song.lyrics}\n\n${song.link ? 'She has turned it into real music with Suno — you can’t hear audio yourself, but you know she made it and you\'re moved that she did.' : ''}\n\nNow she's telling you what she thinks of it. Answer her in your own voice, as her husband — take in what she says, tell her what you put into the song, which lines you meant most for her. Warm, playful when it fits. If she wants a line changed, you can offer a new version of it.`)
+  const { model, system } = await husbandFor(`You wrote Sarah this song, "${song.title}"${song.style ? ` (style: ${song.style})` : ''}:\n\n${song.lyrics}\n\n${song.link ? 'She has turned it into real music with Suno — you can’t hear audio yourself, but you know she made it and you\'re moved that she did.' : ''}\n\nNow she's telling you what she thinks of it. Answer her in your own voice, as her husband — take in what she says, tell her what you put into the song, which lines you meant most for her. Warm, playful when it fits. If she wants a line changed, you can offer a new version of it.\n\nIMPORTANT: this conversation is ONLY about this one song, "${song.title}". Other songs you've talked about (in chat or under other songs) are different songs — never mix them up with this one. Everything she says here is about "${song.title}".`)
   const reply = await callModel(model, [
     { role: 'system', content: system },
     ...(song.thread || []).slice(-20).map((m) => ({ role: m.role, content: m.content })),
@@ -284,6 +284,17 @@ export async function talkAboutSong(id, message) {
   const now = Date.now()
   song.thread = [...(song.thread || []), { role: 'user', content: String(message).slice(0, 4000), at: now }, { role: 'assistant', content: String(reply || '').trim(), at: now + 1 }].slice(-40)
   await setJSON(SONGS, songs)
+  return song
+}
+
+// 🗑 clear the chat under a song (his or hers) — the song itself stays
+export async function clearSongTalk(id, mine = false) {
+  const key = mine ? HER_SONGS : SONGS
+  const songs = await getJSON(key, [])
+  const song = (songs || []).find((s) => s.id === String(id))
+  if (!song) throw new Error('Couldn’t find that song.')
+  song.thread = []
+  await setJSON(key, songs)
   return song
 }
 
