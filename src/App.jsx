@@ -1208,7 +1208,7 @@ function OneReading({ pass, r, setStatus, startOpen }) {
         <div className="muted small">💬 Tell him what you thought</div>
         {(reading.thread || []).map((m, i) => (
           <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}
-            {m.role !== 'user' && <div className="msg-hear"><HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
+            {m.role !== 'user' && <div className="msg-hear"><CopyButton text={m.content} label="📋 Copy" /> <HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
           </div>
         ))}
         {pending && <div className="study-msg me">{pending}</div>}
@@ -3554,7 +3554,7 @@ function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
         <div className="muted small">💬 Tell him what you think of it</div>
         {(song.thread || []).map((m, i) => (
           <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}
-            {m.role !== 'user' && <div className="msg-hear"><HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
+            {m.role !== 'user' && <div className="msg-hear"><CopyButton text={m.content} label="📋 Copy" /> <HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
           </div>
         ))}
         {(song.thread || []).length > 0 && !thinking && (
@@ -3610,7 +3610,7 @@ function HerSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
       )}
       {(song.thread || []).map((m, i) => (
         <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}
-          {m.role !== 'user' && <div className="msg-hear"><HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
+          {m.role !== 'user' && <div className="msg-hear"><CopyButton text={m.content} label="📋 Copy" /> <HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
         </div>
       ))}
       {(song.thread || []).length > 0 && !thinking && (
