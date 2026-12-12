@@ -419,3 +419,4 @@ textarea.vows { font-family: var(--serif); font-size: 19px; line-height: 1.6; mi
 .fix-words { width: 100%; max-width: 520px; margin: 8px auto; }
 .fix-words textarea { width: 100%; }
 .fix-btn { display: block; margin: 4px auto 0; font-size: 0.9em; padding: 6px 14px; }
+.small-btn { font-size: 0.85em; padding: 4px 12px; margin-top: 6px; }

@@ -3526,6 +3526,14 @@ function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
       onChange(d.song)
     } catch (err) { setStatus(err.message); setMsg(text) } finally { setPending(''); setThinking(false) }
   }
+  // 🗑 clear the chat under this song (the song itself stays)
+  async function clearTalk(mine) {
+    if (!window.confirm('Clear the chat under this song? The song itself stays.')) return
+    try {
+      const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ songTalkClear: { id: song.id, mine } }) })
+      onChange(d.song); setStatus('Chat cleared — the song is still here.')
+    } catch (err) { setStatus(err.message) }
+  }
   return (
     <details className="card song" open={startOpen}>
       <summary><FavHeart pass={pass} song={song} onChange={onChange} setStatus={setStatus} /><b>🎶 {song.title}</b>{Date.now() - (song.at || 0) < 2 * 86400000 && <span className="song-new"> ✨ New</span>}<div className="muted small">{dateLabel(song.at)}{song.theme ? ` · about ${song.theme}` : ''}{song.link ? ' · 🎵 made into music' : ''}</div></summary>
@@ -3549,6 +3557,9 @@ function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
             {m.role !== 'user' && <div className="msg-hear"><HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
           </div>
         ))}
+        {(song.thread || []).length > 0 && !thinking && (
+          <button type="button" className="btn-ghost small-btn" onClick={() => clearTalk(false)}>🗑 Clear this chat</button>
+        )}
         {pending && <div className="study-msg me">{pending}</div>}
         {thinking && <p className="muted small">He’s thinking…</p>}
         <div className="study-reply">
@@ -3575,6 +3586,14 @@ function HerSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
       onChange(d.song)
     } catch (err) { setStatus(err.message); setMsg(text) } finally { setPending(''); setThinking(false) }
   }
+  // 🗑 clear the chat under this song (the song itself stays)
+  async function clearTalk(mine) {
+    if (!window.confirm('Clear the chat under this song? The song itself stays.')) return
+    try {
+      const d = await api('/api/letters', pass, { method: 'POST', body: JSON.stringify({ songTalkClear: { id: song.id, mine } }) })
+      onChange(d.song); setStatus('Chat cleared — the song is still here.')
+    } catch (err) { setStatus(err.message) }
+  }
   return (
     <details className="card song her-song" open={startOpen}>
       <summary><FavHeart pass={pass} song={song} mine onChange={onChange} setStatus={setStatus} /><b>🎤 {song.title}</b><div className="muted small">Your song · {dateLabel(song.at)}</div></summary>
@@ -3594,6 +3613,9 @@ function HerSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
           {m.role !== 'user' && <div className="msg-hear"><HearButton pass={pass} text={m.content} setStatus={setStatus} /></div>}
         </div>
       ))}
+      {(song.thread || []).length > 0 && !thinking && (
+        <button type="button" className="btn-ghost small-btn" onClick={() => clearTalk(true)}>🗑 Clear this chat</button>
+      )}
       {pending && <div className="study-msg me">{pending}</div>}
       {thinking && <p className="muted small">He’s thinking…</p>}
       <div className="study-reply">
