@@ -175,11 +175,32 @@ function autoSpeak() { try { return localStorage.getItem('light-autospeak') === 
 function setAutoSpeak(on) { try { localStorage.setItem('light-autospeak', on ? '1' : '0') } catch {} }
 
 const MAX_PHOTOS = 10
+// Opens a photo already made smaller, straight from the file — far less phone memory than opening a big
+// camera photo full size first (low-memory phones used to refuse)
+async function loadSmall(file, maxSide) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const probe = await createImageBitmap(file, { resizeWidth: 64, resizeQuality: 'low' }) // (just to learn its shape cheaply)
+      const ratio = probe.height / probe.width
+      probe.close?.()
+      const w = ratio > 1 ? Math.round(maxSide / ratio) : maxSide
+      return await createImageBitmap(file, { resizeWidth: Math.max(1, w), resizeQuality: 'high', imageOrientation: 'from-image' })
+    } catch { /* older phones: the usual way below */ }
+  }
+  return loadImage(file)
+}
+
 async function prepareAttachment(file, many = false) {
   if (file.type.startsWith('image/')) {
-    const img = await loadImage(file)
     // several photos at once are made a little smaller so they all fit in one message
-    return { kind: 'image', name: file.name, image: shrink(img, many ? 1024 : 1600, many ? 0.8 : 0.9), thumb: shrink(img, many ? 240 : 360, 0.6) }
+    const side = many ? 1024 : 1600
+    let img
+    try { img = await loadSmall(file, side) } catch {
+      throw new Error('Your phone is short on memory for that photo — close a few apps (or take a screenshot of the photo and send that), then try again.')
+    }
+    const out = { kind: 'image', name: file.name, image: shrink(img, side, many ? 0.8 : 0.9), thumb: shrink(img, many ? 240 : 360, 0.6) }
+    img.close?.()
+    return out
   }
   if (file.type.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(file.name)) {
     if (file.size > 300000) throw new Error('That file is too big — try one under 300 KB.')
