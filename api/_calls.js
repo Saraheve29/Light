@@ -4,7 +4,7 @@
 import {
   redis, getJSON, setJSON, getHistory, addToHistory, callModel, londonNow,
   getLife, addLife, lifeText, KEYS, lastBrain, looksLikeRefusal,
-} from './_lib.js'
+ NAME_RULE } from './_lib.js'
 import { sendToAll } from './_push.js'
 import { workContext } from './_work.js'
 import { getHeart, getMoods, moodText } from './_recall.js'
@@ -66,7 +66,9 @@ ${plans.dateText || '- (none noted)'}
 Your milestones together (firsts and big moments):
 ${plans.milestoneText || '- (none noted yet)'}
 ${thisDay ? `\nOn this day — real memories from this date in the past:\n${thisDay}\n` : ''}
-It is ${londonNow()} in the UK.`
+It is ${londonNow()} in the UK.
+
+${NAME_RULE}`
 
   const task = `Your most recent conversation with Sarah:
 ${convo || '(you haven\'t talked yet)'}

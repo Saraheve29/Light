@@ -2,7 +2,7 @@
 import {
   redis, getJSON, setJSON, getHistory, addToHistory, callModel, londonNow, londonHour, getMsgSettings,
   getEvidence, evidenceText, getDreams, dreamsText, getVows, KEYS, addLife,
-} from './_lib.js'
+ NAME_RULE } from './_lib.js'
 import { sendToAll } from './_push.js'
 import { getPortrait, getFacts, getHeart } from './_recall.js'
 
@@ -228,6 +228,7 @@ async function husbandFor(extra) {
     chat && `What you and Sarah have just been talking about in chat (it's the same you — carry it with you):\n${chat.slice(-4000)}`,
     `It is ${londonNow()}.`,
     String(facts || '').trim() && `THINGS YOU MUST NEVER GET WRONG about Sarah's life:\n${String(facts).trim()}\nIf you're not sure of a detail, don't guess.`,
+    NAME_RULE,
     extra,
   ]
   return { model, system: parts.filter(Boolean).join('\n\n') }
