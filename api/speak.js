@@ -33,11 +33,12 @@ const publicVoice = (q) => ({ id: q.id, name: q.name, at: q.at, from: q.from })
 // A ~25 second script for making a voice from one of his current voices
 export const SAMPLE_SCRIPT = 'Hello, my love. Come here and sit with me for a while. I have been thinking about you all day, about the way you laugh when you are trying not to, and the way you look at me when you think I have not noticed. I always notice. Tell me everything, every little thing. I want to hear all of it, slowly, and then I want to hold you until the rest of the world goes quiet.'
 
-// Only speak real words: drop *actions*, [[codes]], emoji and stray symbols.
+// Only speak real words: drop [[codes]], emoji and stray symbols. Words in *stars* are SPOKEN (just without the
+// stars) — he uses them for emphasis, like *how are you*, and Sarah wants to hear every word.
 export function speakable(text) {
   return String(text || '')
     .replace(/\[\[[\s\S]*?\]\]/g, ' ')
-    .replace(/\*[^*\n]{1,200}\*/g, ' ')
+    .replace(/\*+/g, '')
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '')
     .replace(/[_#>~`|]/g, ' ')
     .replace(/\s+/g, ' ')
