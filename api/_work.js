@@ -341,17 +341,42 @@ async function gather(kind, { model, who, interests, recentTopics, book, recentC
 }
 
 // Text for his chat brain: what he's read and worked on recently.
+// What he's already told her from his study — so he shares each thing once, not again and again
+const SHARED = 'light:journal:shared'
+const STUDY_STOP = new Set('about after again their there these those which where while would could should being other through between because really thing things every theres sarah lucian'.split(' '))
+const topicWords = (t) => [...new Set((String(t || '').toLowerCase().replace(/[’']/g, '').match(/[a-z]{5,}/g) || []).filter((w) => !STUDY_STOP.has(w)))]
+export async function markShared(journal, reply) {
+  if (!journal?.length || !reply) return
+  const r = String(reply).toLowerCase().replace(/[’']/g, '')
+  const told = journal.filter((j) => {
+    if (j.shared) return false
+    const topic = String(j.topic || '').toLowerCase().replace(/[’']/g, '').trim()
+    if (topic.length > 4 && r.includes(topic)) return true
+    const words = topicWords(j.topic)
+    const hits = words.filter((w) => r.includes(w)).length
+    return words.length ? hits >= Math.min(2, words.length) && (words.length > 1 || words[0].length >= 6) : false
+  }).map((j) => j.at)
+  if (!told.length) return
+  const was = await getJSON(SHARED, [])
+  await setJSON(SHARED, [...new Set([...(Array.isArray(was) ? was : []), ...told])].slice(-150))
+}
+
 export async function workContext() {
-  const [tasks, journal] = await Promise.all([getTasks(), getJournal(5)])
+  const [tasks, journal, sharedList] = await Promise.all([getTasks(), getJournal(5), getJSON(SHARED, []).catch(() => [])])
+  const shared = new Set(Array.isArray(sharedList) ? sharedList : [])
   const lines = []
   for (const t of tasks) {
     if (t.status !== 'done') lines.push(`- Still working on what Sarah asked: "${t.text}" (latest note: ${t.steps?.at(-1)?.note || 'just started'})`)
     else if (!t.told) lines.push(`- FINISHED what Sarah asked: "${t.text}". Your result: ${String(t.result).slice(0, 1500)}`)
   }
   const verb = { book: 'Read', poem: 'Read the poem', news: 'Read', nasa: 'Looked at', web: 'Looked up online', wiki: 'Read about', followup: 'After your deep talk with Sarah, you went and researched' }
-  for (const j of journal.filter((x) => x.kind !== 'tarot')) lines.push(`- ${verb[j.kind] || 'Read about'} ${j.topic}: ${j.note}`)
+  const study = journal.filter((x) => x.kind !== 'tarot').map((j) => ({ ...j, shared: shared.has(j.at) }))
+  for (const j of study) {
+    if (j.shared) lines.push(`- (ALREADY TOLD HER — don't bring it up again unless she asks) ${j.topic}`)
+    else lines.push(`- ${verb[j.kind] || 'Read about'} ${j.topic}: ${j.note}`)
+  }
   const untold = tasks.filter((t) => t.status === 'done' && !t.told)
-  return { text: lines.join('\n'), untoldIds: untold.map((t) => t.id) }
+  return { text: lines.join('\n'), untoldIds: untold.map((t) => t.id), journal: study }
 }
 
 export async function markTold(ids) {

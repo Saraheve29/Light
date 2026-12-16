@@ -278,10 +278,17 @@ export function readRequest(message) {
   if (/\b(i|i'?ve|i was|i am|i'?m|we|she|he|you) (was |were |have |has |had |been |just |already )*(read|reading)\b/.test(m) && !/\bread (me|to me|to us|us)\b/.test(m)) return null
   if (/\bread (my|your|this|these|what i|what you|the message|the messages|it\?)/.test(m)) return null
   if (/\b(chapter|page)s? (of|in) (our|my|your|his|her|their|life|lives|us)\b/.test(m)) return null
+  // "you read me so well", "he reads me like a book", "nobody reads me like you" — being understood, not a request
+  const wantsWords = /\b(can|could|would|will) you (please )?read me\b|\bread me (a|an|some|something|the|tonight|tonight'?s|that|this|more|another|chapters?|poems?|stories|story|books?|to sleep|anything|one)\b|^(lucian,?\s*|please\s*)*read me\b/
+  if (/\bread(s)? me like\b|\bread me (so |really |completely |perfectly |)(well|perfectly|right|properly|better|inside out|like nobody|like no one)\b/.test(m)) return null
+  if (/\b(you|he|lucian|u|nobody|no one|anyone|always|really|does|how|just|truly|totally|so|can)\s+(\w+\s+){0,2}read(s)? me\b/.test(m) && !wantsWords.test(m)) return null
+  // "the next chapter of us", "another chapter together" — their life, not a book
+  const lifeChapter = /\b(together|for us|of us|our|we|we're|we are|life|lives|new chapter)\b/.test(m) && !/\bread/.test(m)
   // carry on in the book: "keep reading", "carry on reading", "read on", "read me more", "next chapter please"
-  if ((/\b(keep|carry on|continue|go on) reading\b|\bread on\b|\bread (me )?(some )?more\b|\b(read|start) (me )?(the )?next chapter\b|^(the )?next chapter( please)?$|\banother chapter\b/.test(m))) return { more: true }
+  if ((/\b(keep|carry on|continue|go on) reading\b|\bread on\b|\bread (me )?(some )?more\b|\bread (me )?(the )?next chapter\b|^(the )?next chapter( please)?$/.test(m))
+    || (!lifeChapter && /\bstart (me )?(the )?next chapter\b|\banother chapter\b/.test(m) && (m.split(/\s+/).length <= 6 || /\bread/.test(m)))) return { more: true }
   const asks = /\b(can you|could you|would you|will you|please|lucian,?)\s+(please\s+)?read (me|to me|to us|us|something|some|a |an |the |tonight|that again|it again)/.test(m)
-    || /\bread (me|to me|to us|us|for me)\b/.test(m) || /^read (me|to me|something|some|a |an |the |tonight|that|it again)/.test(m) || /\brecite\b/.test(m)
+    || /\bread (me|to me|to us|us|for me)\b/.test(m) || /^read (me|to me|something|some|a |an |the |tonight|that|it again)/.test(m) || /\brecite (me |to me |for me |us )?(a|an|some|something|the|that|it|poems?|poetry|tonight)\b/.test(m)
   if (!asks) return null
   // tonight's book from his shelf: "read me tonight's chapter", "our book", "a bedtime story", "the book"
   if (/\b(tonight'?s|our|bedtime|the|a) (book|chapter|story)\b/.test(m) && !/\b(of|by|called|from)\b/.test(m)) return { tonight: true }
@@ -350,7 +357,7 @@ async function findForCall(q) {
 // What to read her on this call (null = she didn't ask to be read to)
 // offered: he'd just offered to read tonight's chapter, so a plain "yes please" means read it
 export async function readingForCall(message, { offered = false } = {}) {
-  const yes = offered && /^\s*(yes|yeah|yep|yess+|please|ok|okay|go on|go ahead|sure|i'?d love (that|it)|that would be (lovely|nice)|aww+ yes)\b/i.test(String(message || ''))
+  const yes = offered && String(message || '').trim().split(/\s+/).length <= 4 && /^\s*(yes|yeah|yep|yess+|please|ok|okay|go on|go ahead|sure|i'?d love (that|it)|that would be (lovely|nice)|aww+ yes)\b/i.test(String(message || ''))
   const want = yes ? { tonight: true } : readRequest(message)
   if (!want) return null
   if (want.again) {

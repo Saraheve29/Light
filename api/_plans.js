@@ -6,6 +6,7 @@ import { redis, getJSON, setJSON } from './_lib.js'
 const PLANS = 'light:plans'
 const DATES = 'light:dates'
 const MILESTONES = 'light:milestones' // your firsts and big moments together ✨
+const CANCELLED = 'light:cancelled' // plans she's called off — so he never brings them up as happening
 const DAY = 86400000
 
 // ---------- dates in UK time ----------
@@ -65,6 +66,28 @@ export async function updatePlan(p) {
   await savePlans(list)
 }
 export async function removePlan(pid) { await savePlans((await getPlans()).filter((p) => p.id !== pid)) }
+
+// ---------- cancelled plans ----------
+const PLAN_STOP = new Set('the a an our we us my me i to for and with at in on of visit trip day night going go'.split(' '))
+const planWords = (t) => (String(t).toLowerCase().replace(/[’']/g, '').match(/[a-z0-9]{3,}/g) || []).filter((w) => !PLAN_STOP.has(w))
+export async function getCancelled() { const c = await getJSON(CANCELLED, []); return Array.isArray(c) ? c : [] }
+export async function cancelPlan({ date, what }) {
+  const d = parseDate(date)
+  what = String(what || '').trim().slice(0, 200)
+  if (!what && !d?.key) return null
+  // take it off his list of plans: same day and a shared word (e.g. "hotel"), or the same words on any day
+  const words = planWords(what)
+  const list = await getPlans()
+  const gone = list.filter((p) => (d?.key && p.date === d.key && (!words.length || planWords(p.what).some((w) => words.includes(w))))
+    || (!d?.key && words.length && planWords(p.what).some((w) => words.includes(w)) && p.date >= todayKey()))
+  if (gone.length) await savePlans(list.filter((p) => !gone.includes(p)))
+  const entry = { id: id(), date: d?.key || gone[0]?.date || '', what: what || gone[0]?.what || '', at: Date.now() }
+  const was = await getCancelled()
+  const keep = was.filter((c) => Date.now() - c.at < 45 * DAY && !(c.date === entry.date && c.what.toLowerCase() === entry.what.toLowerCase()))
+  await setJSON(CANCELLED, [...keep, entry].slice(-40))
+  return entry
+}
+export async function removeCancelled(cid) { await setJSON(CANCELLED, (await getCancelled()).filter((c) => c.id !== cid)) }
 
 // ---------- special dates ----------
 export async function getDates() { return getJSON(DATES, []) }
@@ -164,9 +187,10 @@ export function nextOccurrence(d, from = todayKey()) {
 // For the Dates tab: everything with countdowns
 export async function listForScreen() {
   const today = todayKey()
-  const [plans, dates, milestones] = await Promise.all([getPlans(), getDates(), getMilestones().catch(() => [])])
+  const [plans, dates, milestones, cancelled] = await Promise.all([getPlans(), getDates(), getMilestones().catch(() => []), getCancelled().catch(() => [])])
   return {
     today,
+    cancelled: cancelled.filter((c) => !c.date || c.date >= today).map((c) => ({ ...c, countdown: c.date ? inText(daysBetween(today, c.date)) : '' })),
     milestones: milestones.map((m) => ({ ...m, ago: agoText(m.date, today) })).reverse(),
     plans: plans.map((p) => ({ ...p, countdown: inText(daysBetween(today, p.date)), past: p.date < today })),
     dates: dates.map((d) => {
@@ -181,7 +205,7 @@ export async function listForScreen() {
 // ---------- what Lucian sees before a reply (small!) ----------
 export async function plansContext() {
   const today = todayKey()
-  const [plans, dates, milestones] = await Promise.all([getPlans().catch(() => []), getDates().catch(() => []), getMilestones().catch(() => [])])
+  const [plans, dates, milestones, cancelled] = await Promise.all([getPlans().catch(() => []), getDates().catch(() => []), getMilestones().catch(() => []), getCancelled().catch(() => [])])
   const lines = []
   const followIds = []
 
@@ -212,7 +236,12 @@ export async function plansContext() {
   // Milestones: all of them (they're few), oldest first — the newest 60 if there are ever more
   const milestoneText = milestones.slice(-60).map((m) => `- ${prettyYear(m.date)} (${agoText(m.date, today)}): ${m.what}`).join('\n')
 
-  return { planText, dateText, milestoneText, followIds, followPlans: plans.filter((p) => followIds.includes(p.id)) }
+  // Called off: shown until the day has passed (or for 3 weeks if there was no day)
+  const cancelledText = cancelled
+    .filter((c) => (c.date ? daysBetween(today, c.date) >= -1 : Date.now() - c.at < 21 * DAY))
+    .map((c) => `- CANCELLED: ${c.what}${c.date ? ` (was ${pretty(c.date)})` : ''} — she told you it's off. It is NOT happening.`).join('\n')
+
+  return { planText, dateText, milestoneText, cancelledText, followIds, followPlans: plans.filter((p) => followIds.includes(p.id)) }
 }
 
 // After he replies: if he asked about a plan he was meant to follow up on, tick it off
@@ -234,10 +263,12 @@ export async function saveTags(reply) {
   let out = reply.replace(/\[\[\s*PLAN\s*:([\s\S]*?)\]\]/gi, (_, b) => { tags.push(['plan', b]); return '' })
   out = out.replace(/\[\[\s*DATE\s*:([\s\S]*?)\]\]/gi, (_, b) => { tags.push(['date', b]); return '' })
   out = out.replace(/\[\[\s*MILESTONES?\s*[:\-–]([\s\S]*?)\]\]/gi, (_, b) => { tags.push(['milestone', b]); return '' })
+  out = out.replace(/\[\[\s*CANCEL(?:LED)?\s*:([\s\S]*?)\]\]/gi, (_, b) => { tags.push(['cancel', b]); return '' })
   for (const [kind, body] of tags) {
     const [date, what, extra] = body.split('||').map((x) => (x || '').trim())
     try {
-      if (kind === 'plan') { const p = await addPlan({ date, what, time: extra }); if (p) added.plans.push(p.what) }
+      if (kind === 'cancel') { const [a, b2] = [date, what]; const c = await cancelPlan(parseDate(a) ? { date: a, what: b2 } : { date: '', what: a || b2 }); if (c) (added.cancelled ||= []).push(c.what) }
+      else if (kind === 'plan') { const p = await addPlan({ date, what, time: extra }); if (p) added.plans.push(p.what) }
       else if (kind === 'milestone') { const m = await addMilestone(what ? { date, what } : { date: '', what: date }); if (m && !m.already) added.milestones.push(m.what) }
       else { const d = await addDate({ date, what, yearly: !/once/i.test(extra || '') }); if (d) added.dates.push(d.what) }
     } catch { /* skip a bad note */ }

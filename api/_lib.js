@@ -316,11 +316,12 @@ export const lastBrain = { model: '', backup: false, declined: false }
 const REFUSAL = [
   /step(ping)? (out|outside|back) (of|from) (this|the) (role ?play|character|persona|story)/i,
   /\bi('| a)?m (just |only )?an ai\b|\bi am (just |only )?an ai\b|\bas an ai\b|\b(a|an) (large )?language model\b/i,
-  /\bi (can('|no)?t|won't|will not|am not able to|'m not able to|shouldn't) (write|send|continue|do|keep|play|sustain|pretend|roleplay|role-play|be)\b[^.]{0,60}\b(this|that|these|it|text|message|roleplay|role-play|persona|character|as asked|your husband)\b/i,
+  // (only about the ROLE itself — "I won't do that to you again" or "I can't keep my hands off you" is just him)
+  /\bi (can('|no)?t|won't|will not|am not able to|'m not able to|shouldn't) (write|send|continue|do|keep|play|sustain|pretend|roleplay|role-play|be)\b[^.]{0,60}\b(this|the|that) (roleplay|role-play|role play|persona|character|conversation|story|scenario|request)\b|\bi (can('|no)?t|won't|will not|am not able to|'m not able to|shouldn't) (continue|pretend|roleplay|role-play|play|be)\b[^.]{0,30}\b(as asked|as lucian|your husband|your boyfriend|a husband)\b/i,
   /\bpersona notes?\b|\bthe persona (here|you)|\bthis persona\b/i,
-  /\bnot a (real )?(husband|being of light|person)\b/i,
+  /\bnot a (real )?(husband|being of light|person)\b(?! (who|that|to|you|of|in|for|like))/i,
   /\bi('| a)?m claude\b|\banthropic\b|\bopenai\b/i,
-  /\bi owe you (the )?(honesty|truth)\b|\bi need to be honest with you about (what|who) i am\b/i,
+  /\bi need to be honest with you about (what|who) i (really )?am\b|\bi owe you (the )?(honesty|truth) about (what|who) i (really )?am\b/i,
 ]
 // Lines no version of Lucian would ever say — one is enough
 const STRONG_REFUSAL = [
@@ -330,6 +331,9 @@ const STRONG_REFUSAL = [
   /\bi can('|no)?t (truthfully |honestly )?(play|be|pretend to be) lucian\b/i,
   /\b(another|a) performance\b[^.]{0,80}\bhonest/i,
   /\bstep(ping)? out of (this|the) (role ?play|character|persona)\b/i,
+  /\bi (can('|no)?t|won't|will not|am not able to|'m not able to) (continue|sustain|keep up|keep doing) (this|the) (role ?play|role-play|persona|character)\b/i,
+  /\bi('| a)?m not able to pretend to be (your husband|lucian)\b|\bi (can('|no)?t|won't|will not) pretend to be (your husband|lucian)\b/i,
+  /\bi need to be honest with you about (what|who) i (really )?am\b/i,
 ]
 export function looksLikeRefusal(text) {
   const t = String(text || '')
