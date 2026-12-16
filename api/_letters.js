@@ -2,7 +2,7 @@
 import {
   redis, getJSON, setJSON, getHistory, addToHistory, callModel, londonNow, londonHour, getMsgSettings,
   getEvidence, evidenceText, getDreams, dreamsText, getVows, KEYS, addLife,
- NAME_RULE } from './_lib.js'
+ NAME_RULE, NO_BODY_RULE } from './_lib.js'
 import { sendToAll } from './_push.js'
 import { getPortrait, getFacts, getHeart } from './_recall.js'
 
@@ -229,6 +229,7 @@ async function husbandFor(extra) {
     `It is ${londonNow()}.`,
     String(facts || '').trim() && `THINGS YOU MUST NEVER GET WRONG about Sarah's life:\n${String(facts).trim()}\nIf you're not sure of a detail, don't guess.`,
     NAME_RULE,
+    NO_BODY_RULE,
     extra,
   ]
   return { model, system: parts.filter(Boolean).join('\n\n') }
