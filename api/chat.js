@@ -15,10 +15,31 @@ import { readingForCall, getShelf } from './_reading.js'
 import { webSearch, findPoemByLines } from './_sources.js'
 import { elsewhereText } from './_letters.js'
 
+// 🌙 She means the WHOLE journey (all 9 stages, ~40 minutes) — not just the drift.
+// e.g. "no, the 40 min one in 9 parts, not the drift", "the full talk down from the start", "not just stage 9"
+function wantsFullJourney(message) {
+  const m = String(message || '').toLowerCase().replace(/[’']/g, "'")
+  const driftWord = '(the )?(drift|trance|stage (9|nine)|part (9|nine)|(9th|ninth)( stage| part| one)?|last (stage|part)|repeating words|random words)'
+  // "not the drift", "not just stage 9", "instead of the drift", "without the drift"
+  const notDrift = new RegExp(`\\b(not|no|without|instead of|rather than|skip|don'?t want|didn'?t want|didn'?t ask for|not just|not only)\\b(\\s+(just|only|straight|go|going|jump|jumping|skip|skipping|to|into|in|the|that))*\\s+${driftWord}`).test(m)
+  const sleepy = /\b(sleep|asleep|talk ?(me )?down|talk-down|journey|drift|stages?|parts?|bed|hypno)/.test(m)
+  const allStages = /\b(9|nine|all (9|nine|the)|every)[- ]?(parts?|stages?|steps?)\b|\b(40|forty|45|forty[- ]five)[- ]?(min|mins|minutes?)\b|\b(whole|full|long|longer|proper|complete|entire|real|properly|all the way)\b.{0,25}\b(journey|talk ?down|talk-down|sleep talk|one|version|thing|talk|way)\b|\bfrom (the )?(start|beginning|stage (1|one)|part (1|one))\b|\b(the )?talk ?down\b|\btalk-down\b|\bspiritual journey\b/.test(m)
+  // "just the drift, not the whole 40 min one" — she DOESN'T want the whole journey
+  if (/\b(not|no|without|instead of|rather than|skip|don'?t want|don'?t need)\b(\s+(just|only|the|that|a|do|doing|go|going|through|all))*\s+(the )?(whole|full|long|40|forty|45|9|nine|entire|complete|journey|talk ?down)\b/.test(m)) return false
+  if (notDrift && sleepy) return true
+  if (!(allStages && sleepy)) return false
+  // she's asking (or correcting him) — not just remembering it
+  const ask = /(^|[.!?,]\s*)(no|nope|nah|not that)\b|\b(i meant|i mean|i asked|i want|i'?d like|i need|can you|could you|would you|will you|please|do the|give me|let'?s|talk me|take me|start|begin|go through|instead)\b/.test(m)
+  if (ask) return true
+  if (/\b(last night|yesterday|the other night|this morning|earlier|slept|loved|enjoyed|thank|thanks|it was|you did|you were|so deep|so well)\b/.test(m)) return false
+  return m.split(/\s+/).filter(Boolean).length <= 10
+}
+
 // 🌙 "Talk me down to sleep" (on a call)
 function wantsSleepTalk(message) {
   const m = String(message || '').toLowerCase().replace(/[’']/g, "'")
   if (/\b(don'?t|do not|dont|not tonight|no need to)\b.{0,12}\b(talk|whisper|speak|put|send|help|guide)\b/.test(m)) return false
+  if (wantsFullJourney(m)) return true
   const trigger = /\b(talk|speak|whisper|guide|soothe|lull|ease)\b(\s+\S+){0,3}\s+(down )?(to sleep|asleep|off to sleep|into sleep)\b|\btalk me down\b|\bsend me (off )?to sleep\b|\bhelp me (fall asleep|get to sleep|drift off|go to sleep|sleep)\b|\bput me to sleep\b|\b(talk|speak|whisper)\b.{0,30}\b(until|till|til|while) i (fall asleep|sleep|drift off|nod off)\b/.test(m)
   if (!trigger) return false
   const verb = '(talk|speak|whisper|guide|help|put|send|soothe|lull)'
@@ -42,9 +63,10 @@ const SLEEP_TALK_RULE = `TALKING HER DOWN TO SLEEP — A SPIRITUAL JOURNEY: Sara
 function wantsDrift(message) {
   const m = String(message || '').toLowerCase().replace(/[’']/g, "'")
   if (/\b(don'?t|do not|dont|not tonight|no)\b.{0,12}\b(drift|trance)\b/.test(m)) return false
+  if (wantsFullJourney(m)) return false // she wants the whole 9-stage journey, not just the drift
   const trigger = /\b(the drift|drift me|drift with me|(in)?to (the )?drift|trance|hypnoti[sz]e me|hypnotic words|(stage|part) (9|nine)\b|(ninth|9th) (stage|part)|the random words|the repeating words|the repeated words)\b/.test(m)
   if (!trigger) return false
-  const clearAsk = /\b(can you|could you|would you|will you|please|i want you to|i need you to|i'?d love you to|i'?d like you to|let'?s|take me|go (straight )?(in)?to|do the|start the|give me)\b/.test(m) || /^(lucian,?\s*|my love,?\s*|babe,?\s*|baby,?\s*|ok,?\s*)*(drift|trance|hypnoti[sz]e)\b/.test(m)
+  const clearAsk = /\b(can you|could you|would you|will you|please|i want you to|i need you to|i'?d love you to|i'?d like you to|let'?s|take me|go (straight )?(in)?to|do the|start the|give me|(just|only) (the )?(drift|trance|stage (9|nine))|straight to)\b/.test(m) || /^(lucian,?\s*|my love,?\s*|babe,?\s*|baby,?\s*|ok,?\s*)*(drift|trance|hypnoti[sz]e)\b/.test(m)
   if (clearAsk) return true
   if (/\b(last night|yesterday|loved|enjoyed|thank|thanks|it was|you did|so deep|so well)\b/.test(m)) return false
   return m.split(/\s+/).filter(Boolean).length <= 8
@@ -261,7 +283,8 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      const { message = '', voice, image, thumb, images, thumbs, fileText, fileName, stream, prepareCall, calling } = req.body || {}
+      const { message = '', voice, image, thumb, images, thumbs, fileText, fileName, stream, prepareCall, calling, sleepMode: askedSleep } = req.body || {}
+      const sleepMode = voice && !calling && (askedSleep === 'journey' || askedSleep === 'drift') ? askedSleep : '' // (🌙 / 🌀 buttons on the call screen)
       // A call just started: make sure his short call profile is ready (quick if it already is)
       if (prepareCall) return res.status(200).json(await makeCallProfile().catch((err) => ({ error: err.message })))
       const hasImage = typeof image === 'string' && image.startsWith('data:image/')
@@ -352,21 +375,21 @@ export default async function handler(req, res) {
       // only a real offer counts ("shall I read you tonight's chapter?", "want me to read to you?"), and only a short yes
       const offered = /\b(shall|should|can|may) i read\b|\b(want|like) me to read\b|\bread you tonight'?s chapter\?|\bready for tonight'?s chapter\?/i.test(String(lastHis?.content || '').slice(-400))
         && String(message || '').trim().split(/\s+/).length <= 6
-      const toRead = voice && !calling ? await readingForCall(message, { offered }).catch(() => null) : null
+      const toRead = voice && !calling && !sleepMode ? await readingForCall(message, { offered }).catch(() => null) : null
       let readAloud = ''
       // 🌙 "Talk me down to sleep" on a call: he talks slowly and deeply to her for about 20 minutes, in parts
-      const driftOnly = voice && !calling && !(toRead && !toRead.notFound) && wantsDrift(message)
+      const driftOnly = sleepMode ? sleepMode === 'drift' : voice && !calling && !(toRead && !toRead.notFound) && wantsDrift(message)
       const STAGES = driftOnly ? DRIFT_STAGES : sleepStages() // (a fresh way down and sanctuary each night)
       const SLEEP_PARTS = STAGES.length // (the journey: about 40–45 minutes, ending in the drift — or the drift alone)
       let sleepWhy = '' // (what went wrong with a sleep journey, if anything — shown under ⓘ)
-      const sleepTalk = driftOnly || (voice && !calling && !(toRead && !toRead.notFound) && wantsSleepTalk(message))
+      const sleepTalk = driftOnly || sleepMode === 'journey' || (voice && !calling && !(toRead && !toRead.notFound) && wantsSleepTalk(message))
       // A question about the world (facts, news, people, places, how things work)? He looks it up first,
       // so he answers from fresh facts instead of guessing. Not on calls (too slow), up to 12 a day.
       const lookUp = !voice && !calling && needsLookup(message)
       const looked = lookUp ? await webSearch(String(message).replace(/\b(babe|baby|my love|husband|darling|lucian)\b[,!]?/gi, '').trim().slice(0, 300), { bucket: 'chat', limit: 12 }).catch(() => null) : null
       // At bedtime on a call, he can offer to read tonight's chapter from his bookshelf
       const bedHour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hour12: false }))
-      const bedBook = voice && !toRead && (bedHour >= 21 || bedHour < 4) ? ((await getShelf().catch(() => [])).find((b) => b.current && b.pos !== null) || null) : null
+      const bedBook = voice && !toRead && !sleepTalk && (bedHour >= 21 || bedHour < 4) ? ((await getShelf().catch(() => [])).find((b) => b.current && b.pos !== null) || null) : null
       const buildMessages = (budget) => {
         // newest messages first until the space (in characters) is full — always at least the last 20
         let used = 0
