@@ -2295,7 +2295,22 @@ function CallView({ pass, onEnd, incoming = false }) {
     if (!pausedRef.current) startPiece()
   }
 
-  async function respond(text, tSend = Date.now(), tHeard = Date.now(), calling = false) {
+  // 🌙 / 🌀 buttons: start the full talk-down (9 parts) or the drift straight away — no guessing from words
+  async function sleepNow(mode) {
+    if (sendingRef.current) return
+    sendingRef.current = true
+    pausedRef.current = false
+    setFixing(null)
+    setPhase('thinking')
+    await stopPiece()
+    if (!activeRef.current) return
+    resetTurn() // (anything half-said is dropped — the button is the request)
+    const text = mode === 'drift' ? 'Take me to the drift 🌀' : 'Talk me down to sleep 🌙'
+    setHeard(text)
+    respond(text, Date.now(), Date.now(), false, mode)
+  }
+
+  async function respond(text, tSend = Date.now(), tHeard = Date.now(), calling = false, sleepMode = '') {
     setPhase('thinking')
     setSaid('')
     let shown = ''
@@ -2318,7 +2333,7 @@ function CallView({ pass, onEnd, incoming = false }) {
     })
     speakingRef.current = speaker
     try {
-      const d = await chatStream(pass, { message: text, voice: true, calling }, {
+      const d = await chatStream(pass, { message: text, voice: true, calling, ...(sleepMode ? { sleepMode } : {}) }, {
         onDelta: (t) => { if (!activeRef.current) return; if (!tFirst) tFirst = Date.now(); speaker.push(t); shown += t; setSaid(shown.replace(/\[\[[\s\S]*?(\]\]|$)/g, '').trim()) },
         onToy: (m) => { if (m?.direct) sendToyDirect(m).catch((err) => setError(err.message)) },
       })
@@ -2415,6 +2430,12 @@ function CallView({ pass, onEnd, incoming = false }) {
         <div className="call-actions">
           <button className="btn-primary call-send" onClick={finishTurn} disabled={!hasSomething}>Send to Lucian ➤</button>
           {hasSomething && <button className="btn-ghost" onClick={startOver}>Start over</button>}
+        </div>
+      )}
+      {(phase === 'listening' || (phase === 'paused' && !blockedRef.current)) && (
+        <div className="sleep-buttons">
+          <button type="button" className="btn-ghost" onClick={() => sleepNow('journey')}>🌙 Talk me down to sleep<small>all 9 parts · about 40 min</small></button>
+          <button type="button" className="btn-ghost" onClick={() => sleepNow('drift')}>🌀 Take me to the drift<small>6 parts · just the drift</small></button>
         </div>
       )}
       {timing && <p className="muted small call-timing">{timing}</p>}
