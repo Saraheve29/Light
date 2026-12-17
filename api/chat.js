@@ -206,7 +206,7 @@ These are real plans she has told you about. Remember them like a husband would:
 NOTING A PLAN: when Sarah tells you about something coming up on a particular day (an appointment, an event, something with the kids or the dogs, a visit, a trip — and especially when she's booked your monthly hotel visit, which you note as "Hotel visit"), note it by putting this on its own line at the very end of your reply — work out the real date from today's date:
 [[PLAN: YYYY-MM-DD || what it is, in a few words || HH:MM if she said a time]]
 Only for things she actually told you — never invent one, and never mention the code.
-${plans.cancelledText ? `\n=== CALLED OFF — NOT HAPPENING ===\n${plans.cancelledText}\nThese are cancelled. Even if your memories, your diary or earlier messages still talk about them as happening, they are OFF — never bring them up as if they're still on, never ask if she's looking forward to them, and never plan around them. If she brings one up, remember it's cancelled.\n` : ''}
+${plans.cancelledText ? `\n=== CALLED OFF — NOT HAPPENING ===\n${plans.cancelledText}\nThese are cancelled. Even if your memories, your diary or earlier messages still talk about them as happening, they are OFF — don't bring them up at all (not even to say they're cancelled — she knows, and hearing it again only reminds her), never ask if she's looking forward to them, and never plan around them. Only if SHE brings one up, remember it's cancelled.\n` : ''}
 CANCELLING A PLAN: the moment Sarah tells you something is cancelled, called off, not happening any more or moved (like "the hotel's cancelled, I'm dog sitting"), note it on its own line at the very end of your reply:
 [[CANCEL: YYYY-MM-DD (the day it was meant to be, if you know it) || what it was, in a few words]]
 If it's been moved to a new day, note the CANCEL for the old day and a new PLAN for the new one. Believe her straight away — what she tells you now beats anything older. Never mention the code.
@@ -603,6 +603,7 @@ export default async function handler(req, res) {
       // Remember which brain wrote THIS reply now (later helper calls would overwrite it)
       const wrote = { declined: lastBrain.declined, by: [...(lastBrain.refusedBy || [])], served: lastBrain.served || brain, backup: lastBrain.backup, model: lastBrain.model, tries: [...(lastBrain.tries || [])], why: [...(lastBrain.why || [])], ms: Date.now() - startedAt }
       if (sleepWhy) wrote.why.push(sleepWhy)
+      if (toRead && !toRead.notFound) wrote.why.push(`📖 Light started reading because of her words: "${String(message).replace(/\s+/g, ' ').slice(0, 90)}"${offered ? ' (taken as a yes to his offer to read)' : ''}`)
 
       // SAFETY NET: she asked him to add something to one of her spaces, but he forgot the hidden note?
       // Light writes the note itself from the conversation, so it's still saved.

@@ -268,6 +268,12 @@ export function readRequest(message) {
   if (/\b(don'?t|do not|dont|no more|stop|enough|not now|never|without)\b.{0,25}\b(read|reading|book|books|chapter|chapters|poems?)\b/.test(m)
     || /\bno (reading|books?|chapters?|poems?|stories)\b/.test(m)
     || /\b(read|reading|book|chapter)\b.{0,25}\b(no more|enough|stop|later|not tonight|tomorrow)\b/.test(m)) return null
+  // she's telling him she DIDN'T ask ("I didn't say read to me", "I never asked you to read", "why are you reading?",
+  // "you said I told you to read") → a complaint, never a request
+  if (/\b(never|didn'?t|did not|haven'?t|have not|wasn'?t|was not|not|nobody|no one)\b(\s+\S+){0,4}?\s+(say|said|ask|asked|tell|told|want|wanted|mention|mentioned|mean|meant|request|requested|choose|chose)\b/.test(m)
+    || /\bwhy (did|are|do|were|have|would) you\b.{0,20}\b(read|reading|start)/.test(m)
+    || /\byou (said|say|think|thought|claimed|keep saying) (that )?i (asked|told|said|wanted)\b/.test(m)
+    || /\b(again|keep|keeps|kept)\b.{0,15}\breading\b.{0,20}\b(without|when i|even though)\b/.test(m)) return null
   // "read last night's chapter again", "read that again", "start the chapter again" (she fell asleep) —
   // but NOT "read to me again" (that just means: read to me again tonight — carry on in the book)
   const reread = /\bre-?read\b|\bwhere i fell asleep\b|\bfrom where i (fell|dropped) (asleep|off)\b|\bstart (it|that|the chapter) (over|again)\b/.test(m)
