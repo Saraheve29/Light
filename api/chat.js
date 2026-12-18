@@ -600,6 +600,9 @@ export default async function handler(req, res) {
         readAloud = `\n\n${toRead.title}${toRead.author ? `, by ${toRead.author}` : ''}.\n\n${toRead.text}${toRead.more ? '\n\n(That’s the end of this part. Say “read me the next chapter” and I’ll carry on.)' : ''}`
         if (live) send({ d: readAloud })
       }
+      // On a call: everything he's going to SAY has now been sent — tell the call screen straight away, so it goes
+      // back to listening when he finishes speaking (the saving below can take a little while)
+      if (live) send({ said: true })
       // Remember which brain wrote THIS reply now (later helper calls would overwrite it)
       const wrote = { declined: lastBrain.declined, by: [...(lastBrain.refusedBy || [])], served: lastBrain.served || brain, backup: lastBrain.backup, model: lastBrain.model, tries: [...(lastBrain.tries || [])], why: [...(lastBrain.why || [])], ms: Date.now() - startedAt }
       if (sleepWhy) wrote.why.push(sleepWhy)

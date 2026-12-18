@@ -4,8 +4,9 @@ import { checkAuth, redis } from './_lib.js'
 // POST { audio: 'data:audio/webm;base64,...' } → { text }
 // Uses NanoGPT speech-to-text. It tries several listeners in turn: gpt-4o-mini-transcribe first (better with
 // British accents and quiet, late-night voices, and it makes up fewer words), then Whisper, Wizper, the
-// video Whisper and ElevenLabs. Whichever one worked last is tried first next time, and a listener that says
-// "not available in your region" is skipped for a few hours so calls don't wait on it.
+// video Whisper and ElevenLabs. The clearest listener is ALWAYS tried first (a weaker one that once stepped in
+// never takes over for good). One that says "not available in your region" is skipped for a few hours, and one
+// that fails any other way is rested for 15 minutes, so calls don't wait on it.
 
 const STT_URL = 'https://api.nano-gpt.com/api/v1/audio/transcriptions'
 const STATUS_URL = 'https://api.nano-gpt.com/api/transcribe/status'
@@ -17,6 +18,7 @@ const MODELS = ['gpt-4o-mini-transcribe', 'Whisper-Large-V3', 'Wizper', 'openai-
 const GOOD_KEY = 'light:hear:good' // the listener that worked last
 const SKIP_KEY = 'light:hear:skip' // { model: time it can be tried again }
 const SKIP_HOURS = 6
+const REST_MINUTES = 15 // a listener that failed for another reason (slow, busy) gets a short rest
 const EACH_WAIT = 25000 // longest wait for any one listener
 
 // No hints or descriptions are given to the listener any more: when a piece is silent, a hint like
@@ -113,13 +115,11 @@ async function readSkips() {
   try { return JSON.parse((await redis('GET', SKIP_KEY)) || '{}') || {} } catch { return {} }
 }
 
-// Which listeners to try, in order: the one that worked last, then the rest — leaving out any
-// that recently said "not available in your region" (unless every one of them did)
+// Which listeners to try, in order: clearest first, always — leaving out any that are resting
+// (unless every one of them is)
 async function listenerOrder() {
-  let good = ''
-  try { good = (await redis('GET', GOOD_KEY)) || '' } catch {}
   const skips = await readSkips()
-  const all = [...new Set([good, ...MODELS].filter((m) => MODELS.includes(m)))]
+  const all = [...MODELS]
   const open = all.filter((m) => !(skips[m] > Date.now()))
   return { order: open.length ? open : all, skips }
 }
@@ -145,7 +145,7 @@ export default async function handler(req, res) {
         })
         redis('SET', GOOD_KEY, model).catch(() => {})
         if (failed.length) {
-          for (const [fm, why] of failed) if (isRegion(why)) skips[fm] = Date.now() + SKIP_HOURS * 3600000
+          for (const [fm, why] of failed) skips[fm] = Date.now() + (isRegion(why) ? SKIP_HOURS * 3600000 : REST_MINUTES * 60000)
           redis('SET', SKIP_KEY, JSON.stringify(skips)).catch(() => {})
         }
         // Invented words (a made-up script, a loop, far too many words) are thrown away, never shown as hers
