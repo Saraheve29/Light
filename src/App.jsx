@@ -1882,7 +1882,7 @@ function mergeNew(ms, fresh) {
   return add.length ? [...ms, ...add] : ms
 }
 
-async function chatStream(pass, body, { onDelta, onToy }) {
+async function chatStream(pass, body, { onDelta, onToy, onSaid }) {
   const r = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-light-key': pass },
@@ -1902,6 +1902,7 @@ async function chatStream(pass, body, { onDelta, onToy }) {
     if (j.error) throw new Error(j.error)
     if (j.d) onDelta(j.d)
     if (j.toyMove) onToy?.(j.toyMove)
+    if (j.said) onSaid?.()
     if (j.done) final = j
   }
   for (;;) {
@@ -1929,12 +1930,25 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
   let gapFrom = 0      // when he went quiet mid-reply
   const MAX_AHEAD = 4 // prepare plenty of his voice ahead, so a slow piece never makes him pause
   let backup = false // his voice failed in this reply — use the backup voice for the rest of it (he tries his own again next reply)
-  const get = (t) => api('/api/speak', pass, { method: 'POST', body: JSON.stringify({ text: t, live: true, backup }) })
-    .then((v) => { if (v.fellBack) backup = true; return v.audio })
+  // (each piece of his voice gets 30 seconds — a stuck request can never leave the call frozen on "speaking")
+  const get = (t) => {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 30000)
+    return api('/api/speak', pass, { method: 'POST', body: JSON.stringify({ text: t, live: true, backup }), signal: ctrl.signal })
+      .then((v) => { if (v.fellBack) backup = true; return v.audio })
+      .finally(() => clearTimeout(timer))
+  }
   const fetchUpTo = () => {
     for (let k = next; k < Math.min(pieces.length, next + MAX_AHEAD + 1); k++) {
-      if (!pieces[k].job) pieces[k].job = get(pieces[k].text).catch(() => get(pieces[k].text))
+      if (!pieces[k].job) pieces[k].job = get(pieces[k].text).catch(() => get(pieces[k].text)).catch(() => null) // (twice failed: skip it)
     }
+  }
+  // Safety: he's said everything that's arrived, but the line has gone quiet without saying "finished" —
+  // after 90 seconds of nothing, Light treats him as finished and goes back to listening
+  let quietTimer = null
+  const watchQuiet = () => {
+    clearTimeout(quietTimer)
+    quietTimer = setTimeout(() => { if (!ended && !stopped && !playing && next >= pieces.length) { ended = true; onDone?.() } }, 90000)
   }
   // Cut finished sentences off the front of what's arrived (never inside a [[code]])
   const cutPieces = () => {
@@ -1965,7 +1979,8 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
     while (!stopped) {
       fetchUpTo()
       if (next >= pieces.length) {
-        if (ended) { playing = false; if (!stopped) onDone?.(); return }
+        if (ended) { playing = false; clearTimeout(quietTimer); if (!stopped) onDone?.(); return }
+        watchQuiet()
         if (started && !gapFrom) { gapFrom = Date.now(); stats.pauses++; stats.gapWhy = 'words' }
         break // wait for more words
       }
@@ -2003,9 +2018,9 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
     playing = false
   }
   return {
-    push(t) { text += t; cutPieces(); pump() },
-    end() { ended = true; cutPieces(); pump() },
-    stop() { stopped = true; try { audio.pause() } catch {} },
+    push(t) { if (ended && !playing && next >= pieces.length) return; text += t; cutPieces(); pump() },
+    end() { if (ended) return; ended = true; cutPieces(); pump() },
+    stop() { stopped = true; clearTimeout(quietTimer); try { audio.pause() } catch {} },
     get text() { return text },
     stats,
   }
@@ -2120,6 +2135,7 @@ function CallView({ pass, onEnd, incoming = false }) {
   const pausedRef = useRef(false)
   const blockedRef = useRef(false)
   const speakingRef = useRef(null)
+  const lastTurnRef = useRef(null) // his last reply, until Light has finished saving it
   const orbRef = useRef(null)
 
   // recording
@@ -2321,6 +2337,7 @@ function CallView({ pass, onEnd, incoming = false }) {
       setTiming(`⏱ words ready ${s(tHeard - tSend)} · he began writing ${tFirst ? s(tFirst - tSend) : '—'} · he began speaking ${tVoice ? s(tVoice - tSend) : '—'} · finished writing ${s(tDone - tSend)} · pauses: ${st.pauses}${st.pauses ? ` (waiting for his words ${s(st.waitWords)}, for his voice ${s(st.waitVoice)})` : ''}`)
     }
     let tDoneAt = 0
+    let saidAll = false
     const speaker = liveSpeaker({
       pass, audio: audioRef.current, maxPiece: voiceModelRef.current === QWEN ? 200 : 450, // Qwen works best on shorter pieces
       onStart: () => { tVoice = Date.now(); setPhase('speaking') },
@@ -2332,19 +2349,26 @@ function CallView({ pass, onEnd, incoming = false }) {
       },
     })
     speakingRef.current = speaker
+    // (if Light is still saving his last reply, wait for it first — up to a minute — so he remembers what he just said)
+    if (lastTurnRef.current) await Promise.race([lastTurnRef.current, new Promise((r) => setTimeout(r, 60000))]).catch(() => {})
+    if (!activeRef.current) return
     try {
-      const d = await chatStream(pass, { message: text, voice: true, calling, ...(sleepMode ? { sleepMode } : {}) }, {
+      const turn = chatStream(pass, { message: text, voice: true, calling, ...(sleepMode ? { sleepMode } : {}) }, {
         onDelta: (t) => { if (!activeRef.current) return; if (!tFirst) tFirst = Date.now(); speaker.push(t); shown += t; setSaid(shown.replace(/\[\[[\s\S]*?(\]\]|$)/g, '').trim()) },
         onToy: (m) => { if (m?.direct) sendToyDirect(m).catch((err) => setError(err.message)) },
+        onSaid: () => { if (activeRef.current) { saidAll = true; tDoneAt = Date.now(); speaker.end() } }, // he's said it all — finish speaking, then listen
       })
+      lastTurnRef.current = turn.catch(() => {})
+      const d = await turn
       if (!activeRef.current) return
-      tDoneAt = Date.now()
+      tDoneAt ||= Date.now()
       const reply = d.reply?.content || shown
       setSaid(reply)
       setBlockedText(reply)
       speaker.end()
     } catch (err) {
       if (!activeRef.current) return
+      if (saidAll) return // (he'd already said everything — the call carries on as normal)
       speaker.stop()
       setError(err.message)
       setTimeout(() => listen(), 1500)
