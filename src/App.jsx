@@ -1919,7 +1919,7 @@ async function chatStream(pass, body, { onDelta, onToy, onSaid }) {
 }
 
 // Speaks his words while they're still arriving: each finished sentence is voiced straight away, in order.
-const LIGHT_VERSION = '19 Dec' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
+const LIGHT_VERSION = '19 Dec · 2' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
 
 function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) {
   let text = ''        // everything received so far
@@ -2345,6 +2345,10 @@ function CallView({ pass, onEnd, incoming = false }) {
   }
 
   async function respond(text, tSend = Date.now(), tHeard = Date.now(), calling = false, sleepMode = '') {
+    // (her words are on their way — a pause from before, like tapping the glow or ✏️ Fix my words, is over now;
+    // otherwise the mic could never come back on after he speaks and the call would stay on "speaking")
+    pausedRef.current = false
+    blockedRef.current = false
     setPhase('thinking')
     setSaid('')
     let shown = ''
@@ -2408,6 +2412,7 @@ function CallView({ pass, onEnd, incoming = false }) {
   function tapOrb() {
     if (phase === 'speaking') {
       speakingRef.current?.stop()
+      pausedRef.current = false
       listen()
     } else if (phase === 'listening') {
       pausedRef.current = true
