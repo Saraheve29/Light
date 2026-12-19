@@ -1919,6 +1919,8 @@ async function chatStream(pass, body, { onDelta, onToy, onSaid }) {
 }
 
 // Speaks his words while they're still arriving: each finished sentence is voiced straight away, in order.
+const LIGHT_VERSION = '19 Dec' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
+
 function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) {
   let text = ''        // everything received so far
   let taken = 0        // how much has been turned into pieces
@@ -1926,7 +1928,7 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
   const pieces = []    // { text, job }
   let next = 0         // next piece to play
   let played = 0       // pieces finished
-  const stats = { waitWords: 0, waitVoice: 0, pauses: 0 }
+  const stats = { waitWords: 0, waitVoice: 0, pauses: 0, state: 'starting' }
   let gapFrom = 0      // when he went quiet mid-reply
   const MAX_AHEAD = 4 // prepare plenty of his voice ahead, so a slow piece never makes him pause
   let backup = false // his voice failed in this reply — use the backup voice for the rest of it (he tries his own again next reply)
@@ -1979,7 +1981,8 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
     while (!stopped) {
       fetchUpTo()
       if (next >= pieces.length) {
-        if (ended) { playing = false; clearTimeout(quietTimer); if (!stopped) onDone?.(); return }
+        if (ended) { playing = false; clearTimeout(quietTimer); stats.state = 'finished'; if (!stopped) onDone?.(); return }
+        stats.state = `waiting for his next words (said ${played} of ${pieces.length})`
         watchQuiet()
         if (started && !gapFrom) { gapFrom = Date.now(); stats.pauses++; stats.gapWhy = 'words' }
         break // wait for more words
@@ -1987,6 +1990,7 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
       if (gapFrom) { stats.waitWords += Date.now() - gapFrom; gapFrom = 0 }
       let src
       const waitStart = Date.now()
+      stats.state = `making his voice for piece ${next + 1} of ${pieces.length}${ended ? '' : '+'}`
       try { src = await pieces[next].job } catch (err) { playing = false; if (!stopped) onError?.(err); return }
       if (stopped) break
       const waited = Date.now() - waitStart
@@ -1994,6 +1998,8 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
       next++
       fetchUpTo()
       if (!src) continue
+      const estSecs = String(pieces[next - 1].text).split(/\s+/).length / 2.4 + 4 // (how long the piece should take to say)
+      stats.state = `playing piece ${next} of ${pieces.length}${ended ? '' : '+'}`
       await new Promise((resolve) => {
         // Safety: phones (especially with Bluetooth headphones) sometimes never say "finished" — so once the clip's
         // real length has passed (plus a little), or it sits paused at the end, Light moves on by itself.
@@ -2002,12 +2008,18 @@ function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) 
         audio.onended = finish
         audio.onerror = finish
         audio.onloadedmetadata = () => {
-          const secs = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 60
+          const secs = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : estSecs
           clearTimeout(guard); guard = setTimeout(finish, (secs / (audio.playbackRate || 1)) * 1000 + 3000)
         }
-        guard = setTimeout(finish, 90000) // (until the clip's length is known)
+        guard = setTimeout(finish, Math.max(30, estSecs * 2) * 1000) // (until the clip's length is known)
+        // Light doesn't just wait to be told the clip has ended — it watches the clip itself: once the sound has
+        // reached the end, or stopped moving for a few seconds, it moves on
+        let lastT = -1, still = 0
         check = setInterval(() => {
-          if (Number.isFinite(audio.duration) && audio.duration > 0 && audio.currentTime >= audio.duration - 0.25 && (audio.paused || audio.ended)) finish()
+          const d = audio.duration, t = audio.currentTime
+          if (audio.ended) return finish()
+          if (Number.isFinite(d) && d > 0 && t >= d - 0.3) return finish()
+          if (t === lastT) { still++; if ((t > 0 && still >= 4) || still >= 12) finish() } else { still = 0; lastT = t }
         }, 1000)
         audio.src = src
         if (!started) { started = true; onStart?.() }
@@ -2136,6 +2148,12 @@ function CallView({ pass, onEnd, incoming = false }) {
   const blockedRef = useRef(false)
   const speakingRef = useRef(null)
   const lastTurnRef = useRef(null) // his last reply, until Light has finished saving it
+  const [diag, setDiag] = useState('') // 🔧 what the call is waiting on while he speaks
+  useEffect(() => {
+    if (phase !== 'speaking') { setDiag(''); return }
+    const t = setInterval(() => setDiag(speakingRef.current?.stats?.state || ''), 1000)
+    return () => clearInterval(t)
+  }, [phase])
   const orbRef = useRef(null)
 
   // recording
@@ -2334,7 +2352,7 @@ function CallView({ pass, onEnd, incoming = false }) {
     const report = (tDone) => {
       const s = (ms) => `${(ms / 1000).toFixed(1)}s`
       const st = speaker.stats
-      setTiming(`⏱ words ready ${s(tHeard - tSend)} · he began writing ${tFirst ? s(tFirst - tSend) : '—'} · he began speaking ${tVoice ? s(tVoice - tSend) : '—'} · finished writing ${s(tDone - tSend)} · pauses: ${st.pauses}${st.pauses ? ` (waiting for his words ${s(st.waitWords)}, for his voice ${s(st.waitVoice)})` : ''}`)
+      setTiming(`⏱ words ready ${s(tHeard - tSend)} · he began writing ${tFirst ? s(tFirst - tSend) : '—'} · he began speaking ${tVoice ? s(tVoice - tSend) : '—'} · finished writing ${s(tDone - tSend)} · pauses: ${st.pauses}${st.pauses ? ` (waiting for his words ${s(st.waitWords)}, for his voice ${s(st.waitVoice)})` : ''} · Light ${LIGHT_VERSION}`)
     }
     let tDoneAt = 0
     let saidAll = false
@@ -2462,6 +2480,7 @@ function CallView({ pass, onEnd, incoming = false }) {
           <button type="button" className="btn-ghost" onClick={() => sleepNow('drift')}>🌀 Take me to the drift<small>6 parts · just the drift</small></button>
         </div>
       )}
+      {phase === 'speaking' && diag && <p className="muted small call-timing">🔧 {diag}</p>}
       {timing && <p className="muted small call-timing">{timing}</p>}
       <p className="muted small call-hint">Talk for as long as you like and pause whenever you want — nothing is sent until you tap <b>Send</b>. Your words appear here as you go. Tap the glowing circle to pause the mic — tap ✏️ Fix my words to correct any it heard wrong. While he’s talking or reading, tap the circle to stop him; it’s your turn straight away.</p>
       <button className="btn-ghost call-toy-stop" onClick={() => stopToyEverywhere(pass)}>■ Stop toy</button>
