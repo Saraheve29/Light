@@ -1,24 +1,41 @@
 {
   "functions": {
-    "api/speak.js": {
-      "maxDuration": 300,
-      "regions": [
-        "iad1"
-      ]
+    "api/chat.js": {
+      "maxDuration": 120
     },
-    "api/*.js": {
+    "api/entries.js": {
+      "maxDuration": 60
+    },
+    "api/checkin.js": {
+      "maxDuration": 60
+    },
+    "api/monthly.js": {
+      "maxDuration": 60
+    },
+    "api/settings.js": {
+      "maxDuration": 30
+    },
+    "api/studies.js": {
+      "maxDuration": 180
+    },
+    "api/evidence.js": {
+      "maxDuration": 30
+    },
+    "api/speak.js": {
+      "maxDuration": 60
+    },
+    "api/library.js": {
+      "maxDuration": 120
+    },
+    "api/book.js": {
       "maxDuration": 300,
       "includeFiles": "{node_modules/@expo-google-fonts/cormorant-garamond/*.ttf,node_modules/pdfkit/js/data/**}"
     }
   },
   "rewrites": [
     {
-      "source": "/api/print",
-      "destination": "/api/letters?route=print"
-    },
-    {
-      "source": "/api/hear",
-      "destination": "/api/speak?route=hear"
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
     }
   ]
 }
