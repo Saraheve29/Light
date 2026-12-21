@@ -515,8 +515,9 @@ export default async function handler(req, res) {
         for (const budget of (voice ? [12000, 5000] : [50000, 25000, 12000])) {
           try {
             reply = live && !soFar
-              ? await callStream(brain, buildMessages(budget), { onText })
-              : await callModel(brain, buildMessages(budget), { lastChance: budget === (voice ? 5000 : 12000) })
+              // (plenty of room — 6000 — so a long, heartfelt reply is never cut off at the edges)
+              ? await callStream(brain, buildMessages(budget), { onText, maxTokens: 6000 })
+              : await callModel(brain, buildMessages(budget), { lastChance: budget === (voice ? 5000 : 12000), maxTokens: 6000 })
             break
           } catch (err) {
             if (live && soFar) throw err // already speaking — can't start again
@@ -524,7 +525,7 @@ export default async function handler(req, res) {
             if (budget === (voice ? 5000 : 12000) || !tooBig) {
               if (!live) throw err
               // streaming failed — get the whole reply the normal way (from his main brain, if the call brain went silent)
-              reply = await callModel(err.stalled && callBrain ? model : brain, buildMessages(5000))
+              reply = await callModel(err.stalled && callBrain ? model : brain, buildMessages(5000), { maxTokens: 6000 })
               send({ d: reply })
               break
             }
