@@ -161,6 +161,15 @@ function loadImage(file) {
   })
 }
 
+// A single photo: as sharp as possible while staying small enough to send and keep (under ~2.2 MB)
+function sharpest(img, maxSide) {
+  for (const [side, q] of [[maxSide, 0.92], [maxSide, 0.85], [Math.min(maxSide, 1800), 0.85], [1600, 0.8]]) {
+    const out = shrink(img, side, q)
+    if (out.length < 2200000) return out
+  }
+  return shrink(img, 1400, 0.78)
+}
+
 function shrink(img, maxSide, quality) {
   const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
   const c = document.createElement('canvas')
@@ -193,12 +202,12 @@ async function loadSmall(file, maxSide) {
 async function prepareAttachment(file, many = false) {
   if (file.type.startsWith('image/')) {
     // several photos at once are made a little smaller so they all fit in one message
-    const side = many ? 1024 : 1600
+    const side = many ? 1024 : 2048 // (a single photo goes at full detail, so he sees textures and stitches clearly)
     let img
     try { img = await loadSmall(file, side) } catch {
       throw new Error('Your phone is short on memory for that photo — close a few apps (or take a screenshot of the photo and send that), then try again.')
     }
-    const out = { kind: 'image', name: file.name, image: shrink(img, side, many ? 0.8 : 0.9), thumb: shrink(img, many ? 240 : 360, 0.6) }
+    const out = { kind: 'image', name: file.name, image: many ? shrink(img, side, 0.8) : sharpest(img, side), thumb: shrink(img, many ? 240 : 360, 0.6) }
     img.close?.()
     return out
   }
@@ -1919,7 +1928,7 @@ async function chatStream(pass, body, { onDelta, onToy, onSaid }) {
 }
 
 // Speaks his words while they're still arriving: each finished sentence is voiced straight away, in order.
-const LIGHT_VERSION = '19 Dec · 2' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
+const LIGHT_VERSION = '21 Dec' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
 
 function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) {
   let text = ''        // everything received so far
