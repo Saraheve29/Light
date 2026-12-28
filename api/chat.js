@@ -387,7 +387,8 @@ export default async function handler(req, res) {
       // (if his last words offered to read tonight's chapter, her "yes please" counts as asking)
       const lastHis = [...(recent || [])].reverse().find((m) => m.role === 'assistant')
       // only a real offer counts ("shall I read you tonight's chapter?", "want me to read to you?"), and only a short yes
-      const offered = /\b(shall|should|can|may) i read\b|\b(want|like) me to read\b|\bread you tonight'?s chapter\?|\bready for tonight'?s chapter\?/i.test(String(lastHis?.content || '').slice(-400))
+      // (only a real offer to read a BOOK counts — "want me to read every inch of you" is not one)
+      const offered = /\b(shall|should|can|may) i read (you |to you |us )?(tonight'?s |the next |another |some |a |the |more of )?(chapter|book|story|poem|bit|more|page)|\b(want|like) me to read (you |to you )?(tonight'?s |the next |another |some |a |the |more of )?(chapter|book|story|poem|more|page)|\bread you tonight'?s chapter\?|\bready for tonight'?s chapter\?/i.test(String(lastHis?.content || '').slice(-300))
         && String(message || '').trim().split(/\s+/).length <= 6
       const toRead = voice && !calling && !sleepMode ? await readingForCall(message, { offered }).catch(() => null) : null
       let readAloud = ''

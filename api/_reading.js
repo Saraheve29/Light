@@ -264,6 +264,9 @@ const CALLREAD = 'light:callreading' // where he's up to in a book he's reading 
 
 export function readRequest(message) {
   const m = String(message || '').toLowerCase().replace(/[’']/g, "'").replace(/[.!?]+$/g, '').trim()
+  // A reading ONLY ever starts when her words are actually about reading — "do that again", "again", "more",
+  // "yes" in the middle of a loving moment never start a book
+  if (!/\b(re-?read|read|reading|chapters?|books?|story|stories|poems?|poetry|recite|pages?|novel|article)\b/.test(m)) return null
   // she's asking him NOT to read ("no more reading", "don't read me that again", "stop reading", "enough books") → never read
   if (/\b(don'?t|do not|dont|no more|stop|enough|not now|never|without)\b.{0,25}\b(read|reading|book|books|chapter|chapters|poems?)\b/.test(m)
     || /\bno (reading|books?|chapters?|poems?|stories)\b/.test(m)
