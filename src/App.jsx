@@ -290,6 +290,15 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
   // ☆ on a message: a short one is kept whole; a longer one opens a chooser so she can keep just the part she loves
   const [picking, setPicking] = useState(null) // { at, parts: [text], on: [bool] }
   const [correcting, setCorrecting] = useState(null) // ✏️ { at, text } — telling Light what he got wrong
+  // 🎨 one of his pictures, opened full size
+  const [bigPic, setBigPic] = useState(null)
+  async function openPic(pic) {
+    setBigPic({ about: pic.about })
+    try {
+      const d = await api(`/api/settings?pic=${encodeURIComponent(pic.id)}`, pass)
+      setBigPic({ image: d.image, about: pic.about })
+    } catch (err) { setBigPic({ error: err.message || 'That picture couldn’t be opened.' }) }
+  }
   async function saveCorrection() {
     try {
       await api('/api/settings', pass, { method: 'POST', body: JSON.stringify({ correction: correcting.text }) })
@@ -503,6 +512,12 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
             <p>Say something to him.</p>
           </div>
         )}
+        {bigPic && (
+          <div className="pic-view" onClick={() => setBigPic(null)} role="dialog" aria-label="His picture">
+            {bigPic.image ? <img src={bigPic.image} alt={bigPic.about || 'A picture Lucian made for you'} onClick={(e) => e.stopPropagation()} /> : <p>{bigPic.error || 'Opening his picture…'}</p>}
+            <p className="muted small">{bigPic.image ? 'Press and hold the picture to save it · tap outside to close' : 'Tap to close'}</p>
+          </div>
+        )}
         {messages.map((m, i) => (
           <div key={i} className={`bubble-row ${m.role === 'user' ? 'me' : 'him'}`}>
             <div className="bubble">
@@ -534,6 +549,12 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
               )}
               {m.file && <div className="bubble-file">📄 {m.file}</div>}
               {m.content && <div className="bubble-text">{m.content}</div>}
+              {m.pic && (
+                <button type="button" className="his-pic" onClick={() => openPic(m.pic)} aria-label="Open the picture he made you">
+                  {m.pic.thumb ? <img src={m.pic.thumb} alt="A picture Lucian made for you" /> : null}
+                  <span>🎨 A picture he made you · tap to open</span>
+                </button>
+              )}
               {m.role === 'assistant' && <WholePoem pass={pass} text={m.content} setStatus={setNotice} chat known={m.poem} />}
               {correcting && correcting.at === m.at && (
                 <div className="star-pick">
@@ -1928,7 +1949,7 @@ async function chatStream(pass, body, { onDelta, onToy, onSaid }) {
 }
 
 // Speaks his words while they're still arriving: each finished sentence is voiced straight away, in order.
-const LIGHT_VERSION = '21 Dec' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
+const LIGHT_VERSION = '27 Dec' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
 
 function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) {
   let text = ''        // everything received so far
