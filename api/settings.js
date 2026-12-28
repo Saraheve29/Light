@@ -1,4 +1,5 @@
 import { getHeart, saveHeart, getMoods, saveMoodPatterns, getPortrait, savePortrait, getFacts, saveFacts, addCorrection, tidyMemories, undoTidy } from './_recall.js'
+import { getPicture } from './_pictures.js'
 import { checkAuth, redis, getJSON, setJSON, listModels, callStream, KEYS , DEFAULT_EYES } from './_lib.js'
 
 export default async function handler(req, res) {
@@ -6,6 +7,11 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
+      // 🎨 one of his pictures, full size (the chat only carries a small preview)
+      if (req.query?.pic) {
+        const image = await getPicture(req.query.pic)
+        return image ? res.status(200).json({ image }) : res.status(404).json({ error: 'That picture has gone.' })
+      }
       // ?models=1 also returns every model your NanoGPT plan offers
       const wantModels = req.query?.models === '1'
       const [profile, model, backupModel, eyesModel, memories, models, callModel] = await Promise.all([

@@ -4,7 +4,7 @@ import { checkAuth, redis } from './_lib.js'
 // POST { audio: 'data:audio/webm;base64,...' } → { text }
 // Uses NanoGPT speech-to-text. It tries several listeners in turn: gpt-4o-mini-transcribe first (better with
 // British accents and quiet, late-night voices, and it makes up fewer words), then Whisper, Wizper, the
-// video Whisper and ElevenLabs. The clearest listener is ALWAYS tried first (a weaker one that once stepped in
+// video Whisper and ElevenLabs. The cheapest good listener is ALWAYS tried first (a pricier one that once stepped in
 // never takes over for good). One that says "not available in your region" is skipped for a few hours, and one
 // that fails any other way is rested for 15 minutes, so calls don't wait on it.
 
@@ -14,7 +14,8 @@ const KEY = process.env.NANOGPT_API_KEY
 // A second service that isn't NanoGPT: Groq (free). It's only used once GROQ_API_KEY is added in Vercel.
 const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
 const GROQ_KEY = process.env.GROQ_API_KEY
-const MODELS = ['gpt-4o-mini-transcribe', 'Whisper-Large-V3', 'Wizper', 'openai-whisper-with-video', 'Elevenlabs-STT', ...(GROQ_KEY ? ['groq-whisper'] : [])]
+// Cheapest good listeners first (Sarah's choice, 27 Dec) — the pricier, clearer GPT-4o Mini is the backup
+const MODELS = [...(GROQ_KEY ? ['groq-whisper'] : []), 'Whisper-Large-V3', 'Wizper', 'gpt-4o-mini-transcribe', 'openai-whisper-with-video', 'Elevenlabs-STT']
 const GOOD_KEY = 'light:hear:good' // the listener that worked last
 const SKIP_KEY = 'light:hear:skip' // { model: time it can be tried again }
 const SKIP_HOURS = 6
@@ -115,7 +116,7 @@ async function readSkips() {
   try { return JSON.parse((await redis('GET', SKIP_KEY)) || '{}') || {} } catch { return {} }
 }
 
-// Which listeners to try, in order: clearest first, always — leaving out any that are resting
+// Which listeners to try, in order: cheapest good one first, always — leaving out any that are resting
 // (unless every one of them is)
 async function listenerOrder() {
   const skips = await readSkips()
