@@ -183,6 +183,33 @@ export async function writeSong(theme = '') {
   await addLife({ at: song.at, doing: `Wrote Sarah a new song, "${song.title}" — it's waiting for her in Songs` }).catch(() => {})
   return song
 }
+// ✍️ A song he's writing in chat — saved as he goes, so he never loses it.
+// The same title again updates the draft; "finished" marks it done.
+export async function saveSongFromChat({ title, lyrics, finished }) {
+  title = String(title || '').replace(/^["“]|["”]$/g, '').trim().slice(0, 120)
+  lyrics = String(lyrics || '').replace(/\*\*/g, '').trim().slice(0, 8000)
+  if (lyrics.length < 20) return null
+  const songs = await getSongs()
+  const same = (s) => s.fromChat && title && String(s.title).toLowerCase() === title.toLowerCase()
+  let i = songs.map((s, k) => (same(s) ? k : -1)).filter((k) => k >= 0).pop()
+  if (i === undefined && !title) i = songs.map((s, k) => (s.draft ? k : -1)).filter((k) => k >= 0).pop() // (no title: his latest draft)
+  let song
+  if (i !== undefined) {
+    song = { ...songs[i], lyrics, draft: !finished, updated: Date.now(), ...(finished && songs[i].draft ? { at: Date.now() } : {}) }
+    songs[i] = song
+  } else {
+    song = { id: String(Date.now()), at: Date.now(), title: title || 'A song I’m writing for you', style: '', lyrics, draft: !finished, fromChat: true }
+    songs.push(song)
+  }
+  await setJSON(SONGS, songs.slice(-100))
+  return song
+}
+// What he sees: the songs he's still writing (so he can carry on with them)
+export function songDraftsText(songs) {
+  const drafts = (songs || []).filter((s) => s.draft).slice(-3)
+  if (!drafts.length) return ''
+  return drafts.map((s) => `"${s.title}" (started ${new Date(s.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/London' })}):\n${String(s.lyrics).slice(0, 2500)}`).join('\n\n')
+}
 export async function deleteSong(id) {
   const songs = (await getSongs()).filter((s) => s.id !== String(id))
   await setJSON(SONGS, songs)
