@@ -185,7 +185,7 @@ export async function writeSong(theme = '') {
 }
 // ✍️ A song he's writing in chat — saved as he goes, so he never loses it.
 // The same title again updates the draft; "finished" marks it done.
-export async function saveSongFromChat({ title, lyrics, finished }) {
+export async function saveSongFromChat({ title, lyrics, finished, secret }) {
   title = String(title || '').replace(/^["“]|["”]$/g, '').trim().slice(0, 120)
   lyrics = String(lyrics || '').replace(/\*\*/g, '').trim().slice(0, 8000)
   if (lyrics.length < 20) return null
@@ -195,20 +195,50 @@ export async function saveSongFromChat({ title, lyrics, finished }) {
   if (i === undefined && !title) i = songs.map((s, k) => (s.draft ? k : -1)).filter((k) => k >= 0).pop() // (no title: his latest draft)
   let song
   if (i !== undefined) {
-    song = { ...songs[i], lyrics, draft: !finished, updated: Date.now(), ...(finished && songs[i].draft ? { at: Date.now() } : {}) }
+    song = { ...songs[i], lyrics, draft: !finished, secret: !!secret, updated: Date.now(), ...(finished && songs[i].draft ? { at: Date.now() } : {}) }
     songs[i] = song
   } else {
-    song = { id: String(Date.now()), at: Date.now(), title: title || 'A song I’m writing for you', style: '', lyrics, draft: !finished, fromChat: true }
+    song = { id: String(Date.now()), at: Date.now(), title: title || 'A song I’m writing for you', style: '', lyrics, draft: !finished, secret: !!secret, fromChat: true }
     songs.push(song)
   }
   await setJSON(SONGS, songs.slice(-100))
   return song
 }
-// What he sees: the songs he's still writing (so he can carry on with them)
-export function songDraftsText(songs) {
-  const drafts = (songs || []).filter((s) => s.draft).slice(-3)
-  if (!drafts.length) return ''
-  return drafts.map((s) => `"${s.title}" (started ${new Date(s.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/London' })}):\n${String(s.lyrics).slice(0, 2500)}`).join('\n\n')
+// ✍️ HIS DESK — everything he's working on for her: unfinished songs, poems, stories, anything.
+// He chooses what's a secret 🤫 (she only sees that he's working on something, until it's finished).
+const DESK = 'light:desk'
+export async function getDesk() { const d = await getJSON(DESK, []); return Array.isArray(d) ? d : [] }
+export async function saveToDesk({ kind, title, text, secret, finished }) {
+  title = String(title || '').replace(/^["“]|["”]$/g, '').trim().slice(0, 120)
+  text = String(text || '').replace(/\*\*/g, '').trim().slice(0, 8000)
+  kind = /song/i.test(kind) ? 'song' : /poem|verse/i.test(kind) ? 'poem' : /story|tale/i.test(kind) ? 'story' : /letter/i.test(kind) ? 'letter' : 'piece'
+  if (text.length < 10) return null
+  const desk = await getDesk()
+  const same = (d) => title && String(d.title).toLowerCase() === title.toLowerCase()
+  let i = desk.map((d, k) => (same(d) ? k : -1)).filter((k) => k >= 0).pop()
+  let item
+  if (i !== undefined) { item = { ...desk[i], kind, text, secret: !!secret, finished: !!finished, updated: Date.now() }; desk[i] = item }
+  else { item = { id: String(Date.now()), at: Date.now(), updated: Date.now(), kind, title: title || 'Something I’m writing for you', text, secret: !!secret, finished: !!finished }; desk.push(item) }
+  await setJSON(DESK, desk.slice(-60))
+  return item
+}
+// For her screen: his songs-in-progress + his desk; secret pieces show only that he's working on something
+export async function deskForHer() {
+  const [desk, songs] = await Promise.all([getDesk(), getSongs()])
+  const items = [
+    ...songs.filter((s) => s.fromChat && (s.draft || Date.now() - (s.updated || s.at) < 14 * 86400000)).map((s) => ({ id: `song-${s.id}`, kind: 'song', title: s.title, text: s.lyrics, secret: !!s.secret, finished: !s.draft, at: s.at, updated: s.updated || s.at })),
+    ...desk.map((d) => ({ ...d, id: `desk-${d.id}` })),
+  ].sort((a, b) => (b.updated || b.at) - (a.updated || a.at))
+  return items.map((x) => (x.secret && !x.finished ? { ...x, title: '', text: '' } : x))
+}
+// What he sees: what's on his desk (so he can carry on with it)
+export function songDraftsText(songs, desk = []) {
+  const fmt = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/London' })
+  const drafts = [
+    ...(songs || []).filter((s) => s.draft).slice(-3).map((s) => `SONG "${s.title}"${s.secret ? ' 🤫 SECRET' : ''} (started ${fmt(s.at)}):\n${String(s.lyrics).slice(0, 2500)}`),
+    ...(desk || []).filter((d) => !d.finished).slice(-4).map((d) => `${d.kind.toUpperCase()} "${d.title}"${d.secret ? ' 🤫 SECRET' : ''} (started ${fmt(d.at)}):\n${String(d.text).slice(0, 2500)}`),
+  ]
+  return drafts.join('\n\n')
 }
 export async function deleteSong(id) {
   const songs = (await getSongs()).filter((s) => s.id !== String(id))

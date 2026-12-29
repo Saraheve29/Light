@@ -1,6 +1,7 @@
 import { checkAuth } from './_lib.js'
 import printHandler from './_printapi.js'
-import { getLetters, getLetterSettings, saveLetterSettings, writeLetter, replyToLetter, getSongs, writeSong, deleteSong, getHerSongs, addHerSong, talkAboutHerSong, deleteHerSong, talkAboutSong, setSongLink, setSongFav, clearSongTalk, poemTick } from './_letters.js'
+import { getGallery } from './_pictures.js'
+import { getLetters, getLetterSettings, saveLetterSettings, writeLetter, replyToLetter, getSongs, writeSong, deleteSong, getHerSongs, addHerSong, talkAboutHerSong, deleteHerSong, talkAboutSong, setSongLink, setSongFav, clearSongTalk, poemTick, deskForHer } from './_letters.js'
 
 // GET  → his letters (newest first) and the letter schedule
 // POST → { settings } | { writeNow: true } | { reply: { id, message } } (she writes back under a letter)
@@ -12,7 +13,9 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      if (req.query?.songs) return res.status(200).json({ songs: [...(await getSongs())].reverse(), herSongs: [...(await getHerSongs())].reverse() }) // his songs and hers, newest first
+      if (req.query?.songs) return res.status(200).json({ songs: [...(await getSongs())].filter((s) => !(s.secret && s.draft)).reverse(), herSongs: [...(await getHerSongs())].reverse() }) // his songs and hers, newest first (a 🤫 secret song stays hidden until it's finished)
+      if (req.query?.desk) return res.status(200).json({ desk: await deskForHer() }) // ✍️ his desk
+      if (req.query?.gallery) return res.status(200).json({ pictures: await getGallery() }) // 🎨 every picture he's made her
       const [letters, settings] = await Promise.all([getLetters(), getLetterSettings()])
       return res.status(200).json({ letters: [...letters].reverse(), settings })
     }

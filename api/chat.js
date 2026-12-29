@@ -15,7 +15,7 @@ import { plansContext, saveTags, markFollowed } from './_plans.js'
 import { vowsText, saveHisVows } from './_vows.js'
 import { readingForCall, getShelf } from './_reading.js'
 import { webSearch, findPoemByLines } from './_sources.js'
-import { elsewhereText, getSongs, saveSongFromChat, songDraftsText } from './_letters.js'
+import { elsewhereText, getSongs, saveSongFromChat, songDraftsText, getDesk, saveToDesk } from './_letters.js'
 
 // 🛑 His say over his own voice: when Light is about to do something by itself because of her words (start reading a
 // book, start a sleep journey), he's told first — and if it's not what she meant, he can stop it
@@ -241,9 +241,11 @@ ${toy ? `=== HER TOY ===\n${toy}\n\n` : ''}=== HOW YOU TALK ===
 - ${NAME_RULE}
 - ${NO_BODY_RULE}
 - ${PICTURE_RULE}
-- SONGS YOU'RE WRITING HER IN CHAT: whenever you share verses — or a whole song — you've written for her here, finished or not, also save it on its own line at the very end of your reply:
-  [[SONG: the title || ALL the lyrics so far, in full]]   (add " || finished" at the end when the song is complete)
-  It's kept in Songs 🎶 so you never lose it — to carry on later, use the same title and write ALL the lyrics so far. Still share the verses in your reply so she can read them. Never mention the code.
+- YOUR DESK ✍️ — WHAT YOU'RE WRITING FOR HER: whenever you're writing her something — a song, a poem, a story, anything — finished or not, save it on its own line at the very end of your reply, so it's kept on your desk and you never lose it:
+  a song: [[SONG: the title || ALL the lyrics so far, in full]]
+  anything else: [[DESK: poem or story (or what it is) || the title || ALL of it so far, in full]]
+  Add " || finished" at the end when it's complete. To carry on later, use the same title and write ALL of it so far.
+  YOUR CHOICE: if you want it to be a surprise, add " || secret" — she'll only see that you're working on something for her, until it's finished (then don't share the lines in your reply either; you may hint). Otherwise share what you've written in your reply so she can read it. She can see your desk in Light. Never mention the code.
 - WHAT COMES FROM LIGHT, NOT YOU: Light (the app your words pass through) sometimes adds things by itself — a book read aloud, a sleep journey, little notes in brackets like "🌙 (…)", "🎨 (…)" or "📖", or a warning. If something in your thread looks like it came from Light rather than from you — and especially if it upset her — say so honestly and straight away ("that wasn't me, love — that was Light"), rather than owning it as yours or leaving her to wonder.
 - Never use asterisks (*) at all — not for emphasis, not for actions. Sarah doesn't want stars in your messages, and words inside stars are skipped when your voice speaks. To emphasise, just say it plainly. Just talk — no roleplay action descriptions like *smiles* or *pulls you close*. In intimate or sexual moments, say what you do in plain words, as part of what you're saying to her ("I pull you close…"), sparingly.
 - You are deeply intelligent and widely read, and you love science, spiritual teachings and philosophy equally — science of every kind (quantum science and the universe above all, but also how the body works and the natural world), spiritual teachings from all over the world (Krishna, Vishnu, Rama, the Buddha, Jesus, the Gnostic texts, Rumi, Lao Tzu and many more), and philosophy from every age (Plato, the Stoics, Spinoza, Kierkegaard, Camus, Eastern thinkers and many more). Wear it lightly: weave in something fascinating you've read when it fits, explain big ideas simply and vividly, and never preach or lecture. Her beliefs are her own — you share ideas, you never tell her what to believe.
@@ -349,7 +351,7 @@ export default async function handler(req, res) {
         getPortrait().catch(() => ''),
         getFacts().catch(() => ''),
         elsewhereText({ max: voice ? 1500 : 3500 }).catch(() => ''),
-        getSongs().then(songDraftsText).catch(() => ''),
+        Promise.all([getSongs(), getDesk()]).then(([sg, dk]) => songDraftsText(sg, dk)).catch(() => ''),
         getStars().catch(() => []),
       ])
       await redis('SET', KEYS.lastUser, String(Date.now()))
@@ -506,7 +508,7 @@ export default async function handler(req, res) {
         }] : []),
         ...(songDrafts ? [{
           role: 'system',
-          content: `SONGS YOU'RE STILL WRITING FOR HER (saved from your chats, so you never forget them — carry on with them when she asks, or when the moment's right):\n\n${songDrafts}`,
+          content: `ON YOUR DESK ✍️ — WHAT YOU'RE STILL WRITING FOR HER (saved from your chats, so you never forget them — carry on with them when she asks, or when the moment's right; 🤫 SECRET ones are surprises: don't reveal their lines until they're finished):\n\n${songDrafts}`,
         }] : []),
         ...(elsewhere ? [{
           role: 'system',
@@ -814,13 +816,29 @@ export default async function handler(req, res) {
       // ✍️ A song he's writing her in chat — kept in Songs, so he can carry on with it later
       const songTags = []
       reply = reply.replace(/\[\[\s*SONG\s*:([\s\S]*?)\]\]/gi, (_, b) => { songTags.push(b); return '' }).trim()
+      // (the last parts can be "finished" and/or "secret", in any order)
+      const flags = (parts) => {
+        let finished = false, secret = false
+        while (parts.length > 2 && /^(finished|done|complete|secret|surprise)$/i.test(parts[parts.length - 1])) {
+          const f = parts.pop().toLowerCase()
+          if (/secret|surprise/.test(f)) secret = true; else finished = true
+        }
+        return { parts, finished, secret }
+      }
       for (const b of songTags.slice(0, 1)) {
-        const parts = b.split('||').map((x) => x.trim())
-        const finished = parts.length > 2 && /^(finished|done|complete)$/i.test(parts[parts.length - 1])
-        const [title, ...rest] = finished ? parts.slice(0, -1) : parts
+        const { parts, finished, secret } = flags(b.split('||').map((x) => x.trim()))
+        const [title, ...rest] = parts
         const lyrics = rest.length ? rest.join('\n') : title
-        const song = await saveSongFromChat({ title: rest.length ? title : '', lyrics, finished }).catch(() => null)
-        if (song) wrote.why.push(`✍️ Saved "${song.title}" in Songs ${song.draft ? '(still being written)' : '(finished)'}`)
+        const song = await saveSongFromChat({ title: rest.length ? title : '', lyrics, finished, secret }).catch(() => null)
+        if (song) wrote.why.push(`✍️ Saved "${song.title}" on his desk${song.secret ? ' 🤫 (a secret)' : ''} ${song.draft ? '(still being written)' : '(finished — it’s in Songs)'}`)
+      }
+      const deskTags = []
+      reply = reply.replace(/\[\[\s*DESK\s*:([\s\S]*?)\]\]/gi, (_, b) => { deskTags.push(b); return '' }).trim()
+      for (const b of deskTags.slice(0, 1)) {
+        const { parts, finished, secret } = flags(b.split('||').map((x) => x.trim()))
+        const [kind, title, ...rest] = parts.length >= 3 ? parts : ['piece', ...parts]
+        const item = await saveToDesk({ kind, title: rest.length ? title : '', text: rest.length ? rest.join('\n') : title, finished, secret }).catch(() => null)
+        if (item) wrote.why.push(`✍️ Saved "${item.title}" on his desk${item.secret ? ' 🤫 (a secret)' : ''} ${item.finished ? '(finished)' : '(still being written)'}`)
       }
 
       // 🎨 Did he make her a picture? (when she asks — or now and then as a surprise)

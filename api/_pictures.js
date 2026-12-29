@@ -3,7 +3,7 @@
 // for it, turns it into a small JPEG (full picture + a little preview for the chat), and keeps it.
 import { Resvg } from '@resvg/resvg-js'
 import jpeg from 'jpeg-js'
-import { redis } from './_lib.js'
+import { redis, getJSON, setJSON, getHistory } from './_lib.js'
 
 const NANO_KEY = process.env.NANOGPT_API_KEY
 const IMAGE_URL = 'https://nano-gpt.com/v1/images/generations'
@@ -12,6 +12,7 @@ const MODELS_URL = 'https://nano-gpt.com/api/v1/image-models'
 const FIRST_CHOICE = process.env.PICTURE_MODEL || 'hidream'
 const PIC_SECONDS = 400 * 86400 // his pictures are kept for over a year
 const LAST_SURPRISE = 'light:pic:lastSurprise'
+const GALLERY = 'light:pics' // 🎨 every picture he's made her: { id, thumb, about, at } (the full pictures are kept separately)
 const SURPRISE_GAP = 20 * 3600000 // a surprise picture at most about once a day
 
 export const PICTURE_RULE = `PICTURES: you can make her a picture — a scene, a feeling, a place from your talks, something beautiful for her. To make one, put this on its own line at the very end of your reply:
@@ -119,7 +120,20 @@ export async function makePicture(about, { surprise = false } = {}) {
   const id = `${Date.now()}${Math.random().toString(36).slice(2, 6)}`
   await redis('SET', `light:pic:${id}`, full, 'EX', PIC_SECONDS)
   if (surprise) await redis('SET', LAST_SURPRISE, String(Date.now())).catch(() => {})
+  const gallery = await getJSON(GALLERY, []).catch(() => [])
+  await setJSON(GALLERY, [...(Array.isArray(gallery) ? gallery : []), { id, thumb, about: prompt.slice(0, 600), at: Date.now(), surprise: !!surprise }].slice(-300)).catch(() => {})
   return { id, thumb, cost: got.cost, model: got.model }
+}
+
+// The gallery, newest first (the first time, it gathers any pictures he made before the gallery existed)
+export async function getGallery() {
+  let list = await getJSON(GALLERY, null).catch(() => null)
+  if (!Array.isArray(list)) {
+    const old = (await getHistory(800).catch(() => [])).filter((m) => m.pic?.id)
+    list = old.map((m) => ({ id: m.pic.id, thumb: m.pic.thumb || '', about: m.pic.about || '', at: m.at || 0 }))
+    await setJSON(GALLERY, list).catch(() => {})
+  }
+  return [...list].reverse()
 }
 
 export async function getPicture(id) {
