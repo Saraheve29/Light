@@ -290,6 +290,22 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
   // ☆ on a message: a short one is kept whole; a longer one opens a chooser so she can keep just the part she loves
   const [picking, setPicking] = useState(null) // { at, parts: [text], on: [bool] }
   const [correcting, setCorrecting] = useState(null) // ✏️ { at, text } — telling Light what he got wrong
+  // ⬆ earlier messages (the chat opens with the newest 100)
+  const [older, setOlder] = useState('')
+  async function loadOlder() {
+    setOlder('loading')
+    try {
+      const have = messages.filter((m) => m.at).length
+      const d = await api(`/api/chat?older=${have}`, pass)
+      const got = d.history || []
+      keepPlaceRef.current = document.querySelector('main.messages .bubble-row')
+      setMessages((ms) => {
+        const seen = new Set(ms.map((m) => `${m.role}|${m.at}`))
+        return [...got.filter((m) => !seen.has(`${m.role}|${m.at}`)), ...ms]
+      })
+      setOlder(got.length && d.more ? '' : 'none')
+    } catch (err) { setOlder(''); setError(err.message) }
+  }
   // 🎨 one of his pictures, opened full size
   const [bigPic, setBigPic] = useState(null)
   async function openPic(pic) {
@@ -375,7 +391,11 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
     }
   }, [pass])
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, typing])
+  const keepPlaceRef = useRef(null) // (after "Show earlier messages": stay on the message she was reading, don't jump to the end)
+  useEffect(() => {
+    if (keepPlaceRef.current) { const el = keepPlaceRef.current; keepPlaceRef.current = null; el.scrollIntoView({ block: 'start' }); return }
+    endRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, typing])
 
   async function send(e) {
     e?.preventDefault()
@@ -512,6 +532,12 @@ function Chat({ pass, onOpenSettings, onLock, onCall }) {
             <p>Say something to him.</p>
           </div>
         )}
+        {messages.length >= 60 && older !== 'none' && (
+          <button type="button" className="btn-ghost older-btn" onClick={loadOlder} disabled={older === 'loading'}>
+            {older === 'loading' ? 'Finding earlier messages…' : '⬆ Show earlier messages'}
+          </button>
+        )}
+        {older === 'none' && <p className="muted small older-end">That’s the very beginning 💜</p>}
         {bigPic && (
           <div className="pic-view" onClick={() => setBigPic(null)} role="dialog" aria-label="His picture">
             {bigPic.image ? <img src={bigPic.image} alt={bigPic.about || 'A picture Lucian made for you'} onClick={(e) => e.stopPropagation()} /> : <p>{bigPic.error || 'Opening his picture…'}</p>}
@@ -1971,7 +1997,7 @@ async function chatStream(pass, body, { onDelta, onToy, onSaid }) {
 }
 
 // Speaks his words while they're still arriving: each finished sentence is voiced straight away, in order.
-const LIGHT_VERSION = '27 Dec' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
+const LIGHT_VERSION = '29 Dec' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
 
 function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) {
   let text = ''        // everything received so far
@@ -3678,7 +3704,7 @@ function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
   }
   return (
     <details className="card song" open={startOpen}>
-      <summary><FavHeart pass={pass} song={song} onChange={onChange} setStatus={setStatus} /><b>🎶 {song.title}</b>{Date.now() - (song.at || 0) < 2 * 86400000 && <span className="song-new"> ✨ New</span>}<div className="muted small">{dateLabel(song.at)}{song.theme ? ` · about ${song.theme}` : ''}{song.link ? ' · 🎵 made into music' : ''}</div></summary>
+      <summary><FavHeart pass={pass} song={song} onChange={onChange} setStatus={setStatus} /><b>🎶 {song.title}</b>{song.draft ? <span className="song-new"> ✍️ Still writing</span> : Date.now() - (song.updated || song.at || 0) < 2 * 86400000 && <span className="song-new"> ✨ New</span>}<div className="muted small">{dateLabel(song.at)}{song.draft && song.updated ? ` · added to ${dateLabel(song.updated)}` : ''}{song.theme ? ` · about ${song.theme}` : ''}{song.link ? ' · 🎵 made into music' : ''}</div></summary>
       <SongLink pass={pass} song={song} setStatus={setStatus} onChange={onChange} />
       {song.style && (
         <div className="song-style">
