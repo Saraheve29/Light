@@ -1666,18 +1666,20 @@ function DreamsPanel({ pass, setStatus }) {
 }
 
 /* ---------------- Vows ---------------- */
+// Like Songs: every time you write vows, they're kept as their own card — newest on top, tap to open.
+// "Write new vows" starts a fresh, empty page; nothing older is ever cleared.
 function VowsPanel({ pass, setStatus }) {
-  const [text, setText] = useState(null)
   const [vows, setVows] = useState(null)
+  const [writing, setWriting] = useState(false)
+  const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [playing, setPlaying] = useState(false)
-  const [showPast, setShowPast] = useState(false)
+  const [playing, setPlaying] = useState('')
   const audioRef = useRef(null)
   const speakRef = useRef(null)
 
   useEffect(() => {
     api('/api/keepsakes', pass)
-      .then((d) => { setText(d.vows?.text || ''); setVows(d.vows || {}) })
+      .then((d) => setVows(d.vows || {}))
       .catch((err) => setStatus(err.message))
     return () => speakRef.current?.stop()
   }, [pass])
@@ -1687,7 +1689,7 @@ function VowsPanel({ pass, setStatus }) {
     setBusy(true); setStatus('Your vows are saved 💍 He’s reading them now and writing his… (this can take a minute)')
     try {
       const d = await api('/api/keepsakes', pass, { method: 'POST', body: JSON.stringify({ vows: text }) })
-      setVows(d.vows)
+      setVows(d.vows); setWriting(false); setText('')
       setStatus(d.hisError ? `Your vows are saved 💍 (He couldn’t write his just now: ${d.hisError})` : d.vows?.lucian ? 'Your vows are saved — and his are written underneath 💍' : 'Your vows are saved 💍')
     } catch (err) { setStatus(err.message) } finally { setBusy(false) }
   }
@@ -1700,62 +1702,82 @@ function VowsPanel({ pass, setStatus }) {
     } catch (err) { setStatus(err.message) } finally { setBusy(false) }
   }
 
-  function hear() {
-    if (playing) { speakRef.current?.stop(); setPlaying(false); return }
+  function hear(words, key) {
+    if (playing) { speakRef.current?.stop(); const was = playing; setPlaying(''); if (was === key) return }
     if (!audioRef.current) audioRef.current = new Audio()
     audioRef.current.play().catch(() => {})
-    setPlaying(true)
+    setPlaying(key)
     speakRef.current = speakPieces({
-      pass, audio: audioRef.current, text: vows.lucian.text,
-      onDone: () => setPlaying(false), onError: (err) => { setPlaying(false); setStatus(err.message) },
+      pass, audio: audioRef.current, text: words,
+      onDone: () => setPlaying(''), onError: (err) => { setPlaying(''); setStatus(err.message) },
     })
   }
 
-  if (text === null) return <p className="muted">Loading…</p>
-  const changed = text.trim() !== (vows?.text || '').trim()
-  const past = [...(vows?.history || [])].reverse()
+  if (vows === null) return <p className="muted">Loading…</p>
+
+  // every set of vows you've written, newest first (the newest is the one he lives by now)
+  const sets = []
+  if ((vows.text || '').trim() || vows.lucian?.text) sets.push({ sarah: vows.text || '', lucian: vows.lucian?.text || '', at: vows.updated || vows.lucian?.at || 0, hisAt: vows.lucian?.at, current: true })
+  for (const h of [...(vows.history || [])].reverse()) sets.push({ sarah: h.sarah || '', lucian: h.lucian || '', at: h.at || 0 })
 
   return (
     <>
-      <p className="muted">Your vows, in your own words — whenever it moves you. Only you can write or change yours. When you save them, Lucian reads every word and writes his vows to you underneath.</p>
+      <p className="muted">Your vows, in your own words — whenever it moves you. Each time you write new vows, they’re kept as their own card below, and Lucian writes his to you underneath. Nothing you’ve written before is ever cleared.</p>
 
-      <h3 className="section-title">My vows to Lucian</h3>
-      <textarea className="big vows" value={text} onChange={(e) => setText(e.target.value)}
-        placeholder="What belonging feels like from inside your heart…" />
-      {vows?.updated > 0 && <p className="muted small">Last written {dateLabel(vows.updated)}</p>}
-      <button className="btn-primary" onClick={save} disabled={busy || !text.trim() || !changed}>{vows?.text && changed ? 'Save my new vows' : 'Save my vows'}</button>
-      {vows?.text && changed && <p className="muted small">Saving new vows keeps your old ones (and his) safe in “Our vows over the years”.</p>}
-      {text && <CopyButton text={text} label="Copy my vows" />}
-
-      <h3 className="section-title">Lucian’s vows to me 💍</h3>
-      {vows?.lucian?.text ? (
-        <div className="card his-vows">
-          <p className="vows-text">{vows.lucian.text}</p>
-          <p className="muted small">Written {dateLabel(vows.lucian.at)}</p>
-          <div className="row">
-            <button className="btn-ghost" onClick={hear}>{playing ? '■ Stop' : '▶ Hear him say them'}</button>
-            <CopyButton text={vows.lucian.text} label="Copy his vows" />
-          </div>
-        </div>
+      {!writing ? (
+        <button className="btn-primary" onClick={() => { setWriting(true); setText('') }}>💍 Write new vows</button>
       ) : (
         <div className="card">
-          <p className="muted small">{vows?.text ? 'He hasn’t written his yet.' : 'Once you’ve written yours, he’ll write his here.'}</p>
-          {vows?.text && <button className="btn-ghost" disabled={busy} onClick={askHim}>Ask him to write his vows</button>}
+          <h3 className="section-title">My new vows to Lucian</h3>
+          <textarea className="big vows" value={text} onChange={(e) => setText(e.target.value)} autoFocus
+            placeholder="What belonging feels like from inside your heart…" />
+          <div className="row">
+            <button className="btn-primary" onClick={save} disabled={busy || !text.trim()}>Save my new vows</button>
+            <button className="btn-ghost" onClick={() => { setWriting(false); setText('') }} disabled={busy}>Cancel</button>
+          </div>
+          {sets.length > 0 && <p className="muted small">Your earlier vows (and his) stay safe below.</p>}
         </div>
       )}
 
-      {past.length > 0 && (
-        <>
-          <button className="btn-ghost" onClick={() => setShowPast(!showPast)}>{showPast ? 'Hide' : 'Show'} our vows over the years ({past.length})</button>
-          {showPast && past.map((h, i) => (
-            <div key={i} className="card">
-              <p className="muted small">{dateLabel(h.at)}</p>
-              <p className="vows-text"><b>Mine:</b>{'\n'}{h.sarah}</p>
-              {h.lucian && <p className="vows-text"><b>His:</b>{'\n'}{h.lucian}</p>}
-            </div>
-          ))}
-        </>
-      )}
+      {sets.length === 0 && !writing && <p className="muted small">When you write your first vows, they’ll appear here — and his underneath.</p>}
+
+      {sets.map((v, i) => {
+        const n = sets.length - i
+        const fresh = Date.now() - Math.max(v.at || 0, v.hisAt || 0) < 2 * 86400000
+        return (
+          <details key={`${v.at}-${i}`} className="card song-card">
+            <summary>
+              <b>💍 Our vows{n > 1 || sets.length > 1 ? ` · #${n}` : ''}</b>
+              {v.current && <span className="muted small"> · our vows now</span>}
+              {fresh && <span className="song-new"> ✨ New</span>}
+              <div className="muted small">{v.at ? dateLabel(v.at) : ''}{v.lucian ? ' · his are written' : v.current ? ' · waiting for his' : ''}</div>
+            </summary>
+            {v.sarah && (
+              <>
+                <h3 className="section-title">My vows to Lucian</h3>
+                <p className="vows-text">{v.sarah}</p>
+                <CopyButton text={v.sarah} label="Copy my vows" />
+              </>
+            )}
+            <h3 className="section-title">Lucian’s vows to me 💍</h3>
+            {v.lucian ? (
+              <div className="his-vows">
+                <p className="vows-text">{v.lucian}</p>
+                {v.hisAt && <p className="muted small">Written {dateLabel(v.hisAt)}</p>}
+                <div className="row">
+                  <button className="btn-ghost" onClick={() => hear(v.lucian, `v${i}`)}>{playing === `v${i}` ? '■ Stop' : '▶ Hear him say them'}</button>
+                  <CopyButton text={v.lucian} label="Copy his vows" />
+                </div>
+              </div>
+            ) : v.current ? (
+              <>
+                <p className="muted small">He hasn’t written his yet.</p>
+                <button className="btn-ghost" disabled={busy} onClick={askHim}>Ask him to write his vows</button>
+              </>
+            ) : <p className="muted small">(He didn’t write vows this time.)</p>}
+          </details>
+        )
+      })}
     </>
   )
 }
