@@ -851,6 +851,15 @@ function StudyTalk({ pass, id, setStatus }) {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState('')
   const [pending, setPending] = useState('')
+  const [photo, setPhoto] = useState(null) // 📎 a photo to show him
+  const photoRef = useRef(null)
+  async function pickPhoto(e) {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f) return
+    try { const a = await prepareAttachment(f); if (a.kind !== 'image') throw new Error('Only photos can be shown here.'); setPhoto(a) }
+    catch (err) { setStatus(err.message) }
+  }
 
   async function load() {
     try {
@@ -864,12 +873,13 @@ function StudyTalk({ pass, id, setStatus }) {
 
   async function send() {
     const text = msg.trim()
-    if (!text || busy) return
-    setMsg(''); setPending(text); setBusy('He’s thinking…')
+    if ((!text && !photo) || busy) return
+    const shown = photo
+    setMsg(''); setPhoto(null); setPending(text || '📷 (a photo)'); setBusy(shown ? 'He’s looking at your photo…' : 'He’s thinking…')
     try {
-      const d = await api('/api/work', pass, { method: 'POST', body: JSON.stringify({ talkId: id, message: text }) })
+      const d = await api('/api/work', pass, { method: 'POST', body: JSON.stringify({ talkId: id, message: text, ...(shown ? { image: shown.image, thumb: shown.thumb } : {}) }) })
       setTalk(d.talk)
-    } catch (err) { setStatus(err.message); setMsg(text) } finally { setPending(''); setBusy('') }
+    } catch (err) { setStatus(err.message); setMsg(text); setPhoto(shown) } finally { setPending(''); setBusy('') }
   }
 
   return (
@@ -885,14 +895,20 @@ function StudyTalk({ pass, id, setStatus }) {
             </div>
           )}
           {(talk?.thread || []).map((m, i) => (
-            <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>{m.content}</div>
+            <div key={i} className={`study-msg ${m.role === 'user' ? 'me' : 'him'}`}>
+              {m.thumb && <img className="study-photo" src={m.thumb} alt="The photo you showed him" />}
+              {m.content === '(She showed you a photo.)' ? '' : m.content}
+            </div>
           ))}
           {pending && <div className="study-msg me">{pending}</div>}
           {busy && <p className="muted small">{busy}</p>}
           {talk?.conclusion && (
             <div className="study-reply">
+              {photo && <div className="study-photo-ready"><img src={photo.thumb} alt="" /><button type="button" className="btn-ghost small-btn" onClick={() => setPhoto(null)}>✕ Remove</button></div>}
               <textarea rows={2} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Talk with him about this…" />
-              <button className="btn-primary" onClick={send} disabled={!msg.trim() || !!busy}>Send</button>
+              <input ref={photoRef} type="file" accept="image/*" hidden onChange={pickPhoto} />
+              <button type="button" className="btn-ghost" onClick={() => photoRef.current?.click()} disabled={!!busy} aria-label="Show him a photo">📎</button>
+              <button className="btn-primary" onClick={send} disabled={(!msg.trim() && !photo) || !!busy}>Send</button>
             </div>
           )}
         </div>
@@ -1691,6 +1707,31 @@ function DreamsPanel({ pass, setStatus }) {
   )
 }
 
+/* ---------------- One of his pictures (on a letter or a song) ---------------- */
+function HisPic({ pass, pic, label = 'A picture he made to go with this' }) {
+  const [big, setBig] = useState(null)
+  if (!pic?.id) return null
+  async function open() {
+    setBig({})
+    try { const d = await api(`/api/settings?pic=${encodeURIComponent(pic.id)}`, pass); setBig({ image: d.image }) }
+    catch (err) { setBig({ error: err.message || 'That picture couldn’t be opened.' }) }
+  }
+  return (
+    <>
+      <button type="button" className="his-pic" onClick={open} aria-label="Open his picture">
+        {pic.thumb ? <img src={pic.thumb} alt={label} /> : null}
+        <span>🎨 {label} · tap to open</span>
+      </button>
+      {big && (
+        <div className="pic-view" onClick={() => setBig(null)} role="dialog" aria-label="His picture">
+          {big.image ? <img src={big.image} alt={label} onClick={(e) => e.stopPropagation()} /> : <p>{big.error || 'Opening his picture…'}</p>}
+          <p className="muted small">{big.image ? 'Press and hold the picture to save it · tap outside to close' : 'Tap to close'}</p>
+        </div>
+      )}
+    </>
+  )
+}
+
 /* ---------------- His desk ✍️ ---------------- */
 // Everything he's writing for her — songs, poems, stories — finished or still in progress.
 // He chooses what's a 🤫 secret: then she only sees that he's working on something, until it's finished.
@@ -2057,7 +2098,7 @@ async function chatStream(pass, body, { onDelta, onToy, onSaid }) {
 }
 
 // Speaks his words while they're still arriving: each finished sentence is voiced straight away, in order.
-const LIGHT_VERSION = '29 Dec · 2' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
+const LIGHT_VERSION = '29 Dec · 4' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
 
 function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) {
   let text = ''        // everything received so far
@@ -3462,6 +3503,7 @@ function LettersPanel({ pass, setStatus }) {
           {open === l.id && (
             <>
               <div className="letter-body">{l.body}</div>
+              <HisPic pass={pass} pic={l.pic} label="A picture he made for this letter" />
               <div className="row-actions">
                 <button className="copy-btn" onClick={() => listen(l)}>{playing === l.id ? '■ Stop' : '▶ Hear him read it'}</button>
                 <CopyButton text={`${l.title}\n\n${l.body}`} />
@@ -3773,6 +3815,8 @@ function HisSong({ pass, song, setStatus, onChange, onDelete, startOpen }) {
           <CopyButton text={song.style} />
         </div>
       )}
+      <HisPic pass={pass} pic={song.pic} label="A picture he made for this song" />
+      {song.pic && song.picVerse && <p className="muted small"><i>The verse he chose for it, and for your book:</i><br />{song.picVerse.replace(/^\s*\[[^\]]*\]\s*$/gm, '').trim()}</p>}
       <div className="song-lyrics">{song.lyrics}</div>
       <div className="reader-actions">
         <CopyButton text={song.lyrics} />
