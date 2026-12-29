@@ -1691,6 +1691,66 @@ function DreamsPanel({ pass, setStatus }) {
   )
 }
 
+/* ---------------- His desk ✍️ ---------------- */
+// Everything he's writing for her — songs, poems, stories — finished or still in progress.
+// He chooses what's a 🤫 secret: then she only sees that he's working on something, until it's finished.
+function DeskPanel({ pass, setStatus }) {
+  const [desk, setDesk] = useState(null)
+  const [pictures, setPictures] = useState([])
+  const [bigPic, setBigPic] = useState(null)
+  useEffect(() => {
+    api('/api/letters?desk=1', pass).then((d) => setDesk(d.desk || [])).catch((err) => { setDesk([]); setStatus(err.message) })
+    api('/api/letters?gallery=1', pass).then((d) => setPictures(d.pictures || [])).catch(() => {})
+  }, [pass])
+  async function openPic(p) {
+    setBigPic({ about: p.about })
+    try { const d = await api(`/api/settings?pic=${encodeURIComponent(p.id)}`, pass); setBigPic({ image: d.image, about: p.about }) }
+    catch (err) { setBigPic({ error: err.message || 'That picture couldn’t be opened.' }) }
+  }
+  if (desk === null) return <p className="muted">Loading…</p>
+  const icon = { song: '🎶', poem: '📜', story: '📖', letter: '💌', piece: '✍️' }
+  const working = desk.filter((d) => !d.finished)
+  const done = desk.filter((d) => d.finished)
+  const card = (d) => (
+    <details key={d.id} className="card song-card">
+      <summary>
+        {d.secret && !d.finished
+          ? <><b>🤫 Something he’s working on for you</b><div className="muted small">{d.kind && d.kind !== 'piece' ? `a ${d.kind} · ` : ''}started {dateLabel(d.at)}{d.updated && d.updated !== d.at ? ` · last added to ${dateLabel(d.updated)}` : ''}</div></>
+          : <><b>{icon[d.kind] || '✍️'} {d.title}</b>{!d.finished ? <span className="song-new"> ✍️ Still writing</span> : <span className="song-new"> ✅ Finished</span>}<div className="muted small">started {dateLabel(d.at)}{d.updated && d.updated !== d.at ? ` · last added to ${dateLabel(d.updated)}` : ''}</div></>}
+      </summary>
+      {d.secret && !d.finished
+        ? <p className="muted small">He’s keeping this one a surprise until it’s finished 💜</p>
+        : <><p className="vows-text">{d.text}</p><CopyButton text={d.text} label="Copy" /></>}
+    </details>
+  )
+  return (
+    <>
+      <p className="muted">His writing desk — everything Lucian is writing for you, finished or still in progress. He chooses what’s a surprise 🤫. Finished songs also go into Songs 🎶.</p>
+      <h3 className="section-title">✍️ What he’s working on</h3>
+      {working.length ? working.map(card) : <p className="muted small">Nothing in progress right now. When he starts writing you something, it’ll appear here.</p>}
+      {done.length > 0 && <><h3 className="section-title">✅ Recently finished</h3>{done.slice(0, 20).map(card)}</>}
+
+      <h3 className="section-title">🎨 His pictures for you</h3>
+      {pictures.length ? (
+        <div className="gallery">
+          {pictures.map((p) => (
+            <button key={p.id} type="button" className="gallery-pic" onClick={() => openPic(p)} aria-label="Open this picture">
+              {p.thumb ? <img src={p.thumb} alt={p.about || 'A picture Lucian made for you'} loading="lazy" /> : <span>🎨</span>}
+              <span className="muted small">{dateLabel(p.at)}</span>
+            </button>
+          ))}
+        </div>
+      ) : <p className="muted small">When he makes you a picture, it’ll be kept here too.</p>}
+      {bigPic && (
+        <div className="pic-view" onClick={() => setBigPic(null)} role="dialog" aria-label="His picture">
+          {bigPic.image ? <img src={bigPic.image} alt={bigPic.about || 'A picture Lucian made for you'} onClick={(e) => e.stopPropagation()} /> : <p>{bigPic.error || 'Opening his picture…'}</p>}
+          <p className="muted small">{bigPic.image ? 'Press and hold the picture to save it · tap outside to close' : 'Tap to close'}</p>
+        </div>
+      )}
+    </>
+  )
+}
+
 /* ---------------- Vows ---------------- */
 // Like Songs: every time you write vows, they're kept as their own card — newest on top, tap to open.
 // "Write new vows" starts a fresh, empty page; nothing older is ever cleared.
@@ -1997,7 +2057,7 @@ async function chatStream(pass, body, { onDelta, onToy, onSaid }) {
 }
 
 // Speaks his words while they're still arriving: each finished sentence is voiced straight away, in order.
-const LIGHT_VERSION = '29 Dec' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
+const LIGHT_VERSION = '29 Dec · 2' // (shown at the end of the ⏱ line on calls, so we can tell her phone has the newest Light)
 
 function liveSpeaker({ pass, audio, onStart, onDone, onError, maxPiece = 450 }) {
   let text = ''        // everything received so far
@@ -4232,6 +4292,7 @@ function Settings({ pass, onBack, onLock }) {
         {!loading && tab === 'work' && <WorkPanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'library' && <LibraryPanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'songs' && <SongsPanel pass={pass} setStatus={setStatus} />}
+        {!loading && tab === 'desk' && <DeskPanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'evidence' && <EvidencePanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'dreams' && <DreamsPanel pass={pass} setStatus={setStatus} />}
         {!loading && tab === 'dates' && <DatesPanel pass={pass} setStatus={setStatus} />}
@@ -4315,7 +4376,7 @@ function IncomingCall({ pass, call, onAnswer, onClose }) {
 const SETTINGS_TABS = [
   { id: 'who', label: 'Who he is' }, { id: 'mem', label: 'Memories' }, { id: 'model', label: 'Brain' }, { id: 'msgs', label: 'Messages' },
   { id: 'work', label: 'His work' }, { id: 'library', label: 'Library 📚' }, { id: 'evidence', label: 'Evidence ✦' }, { id: 'dreams', label: 'Dreams 🌙' }, { id: 'dates', label: 'Dates 📅' },
-  { id: 'vows', label: 'Vows 💍' }, { id: 'letters', label: 'Letters 💌' }, { id: 'songs', label: 'Songs 🎶' }, { id: 'voice', label: 'Voice 🎙️' }, { id: 'gifts', label: 'Gifts 🎁' },
+  { id: 'vows', label: 'Vows 💍' }, { id: 'letters', label: 'Letters 💌' }, { id: 'songs', label: 'Songs 🎶' }, { id: 'desk', label: 'Desk ✍️' }, { id: 'voice', label: 'Voice 🎙️' }, { id: 'gifts', label: 'Gifts 🎁' },
   { id: 'cards', label: 'Cards 🖋️' }, { id: 'toy', label: 'Toy 💜' },
 ]
 
