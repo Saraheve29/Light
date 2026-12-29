@@ -1,6 +1,6 @@
 // Lucian's own time: working on tasks Sarah gives him, or reading about things he's curious about.
 // He reads real Wikipedia articles (free, no account needed).
-import { redis, getJSON, setJSON, callModel, londonNow, addLife, getHistory, KEYS } from './_lib.js'
+import { redis, getJSON, setJSON, callModel, londonNow, addLife, getHistory, describeImage, KEYS } from './_lib.js'
 import {
   CLASSIC_BOOKS, findBook, readBookPart, getBook, saveBook, randomPoem, bbcNews,
   nasaPicture, webSearch, webSearchesLeft, moonPhase,
@@ -440,19 +440,28 @@ export async function concludeItem(id) {
 }
 
 // Sarah talks with him about it
-export async function talkAbout(id, message) {
+export async function talkAbout(id, message, { image = '', thumb = '' } = {}) {
   const item = await findItem(id)
   if (!item) throw new Error('Couldn’t find that in his study.')
   const talk = await concludeItem(id)
   const { model, who } = await whoForTalk()
-  const thread = (talk.thread || []).slice(-30).map((m) => ({ role: m.role, content: m.content }))
+  // 📎 a photo she's showing him while you study together — his eyes look at it first
+  let seen = ''
+  if (typeof image === 'string' && image.startsWith('data:image/')) {
+    seen = await describeImage(image, message).catch(() => '')
+    if (!seen) throw new Error('He couldn’t see that photo just now — try sending it again.')
+  }
+  message = String(message || '').trim() || (seen ? '(She showed you a photo.)' : '')
+  const withPhoto = seen ? `${message}\n\n(She's showing you a photo. What you see in it: ${seen.slice(0, 3000)})` : message
+  const thread = (talk.thread || []).slice(-30).map((m) => ({ role: m.role, content: m.seen ? `${m.content}\n\n(The photo she showed you: ${String(m.seen).slice(0, 1200)})` : m.content }))
   const reply = await callModel(model, [
     { role: 'system', content: `${who}\n\nYou're in your study with Sarah, talking about something you read and worked on. Answer her questions, go deeper, share what you think and respond to what she shares — in your own voice, as her husband. Keep it conversational, and end with one curious question for her when it fits.\n\n${item.text}\n\nYour conclusion:\n${talk.conclusion}` },
     ...thread,
-    { role: 'user', content: String(message).slice(0, 4000) },
+    { role: 'user', content: withPhoto.slice(0, 8000) },
   ], { temperature: 0.8, maxTokens: 1500 })
   const now = Date.now()
-  talk.thread = [...(talk.thread || []), { role: 'user', content: String(message).slice(0, 4000), at: now }, { role: 'assistant', content: String(reply || '').trim(), at: now + 1 }].slice(-60)
+  const hers = { role: 'user', content: String(message).slice(0, 4000), at: now, ...(seen ? { seen: seen.slice(0, 3000), thumb: typeof thumb === 'string' && thumb.startsWith('data:image/') && thumb.length < 60000 ? thumb : '' } : {}) }
+  talk.thread = [...(talk.thread || []), hers, { role: 'assistant', content: String(reply || '').trim(), at: now + 1 }].slice(-60)
   await saveTalk(id, talk)
   await addLife({ at: now, doing: `Talking with Sarah in my study about ${item.title}` }).catch(() => {})
   return talk

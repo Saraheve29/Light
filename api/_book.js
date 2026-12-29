@@ -346,6 +346,14 @@ export async function buildBook({ foreword, book } = {}) {
     const data = await Promise.all(batch.map((p) => redis('GET', `light:bookphoto:${p.id}`).catch(() => null)))
     batch.forEach((p, k) => { if (data[k]) pics.set(p.id, Buffer.from(data[k].slice(data[k].indexOf(',') + 1), 'base64')) })
   }
+  // 🎨 the pictures he made to go with his letters — and his songs (with the verse he chose for each)
+  const { getPicture } = await import('./_pictures.js')
+  const { getSongs } = await import('./_letters.js')
+  const songArt = (await getSongs().catch(() => [])).filter((s) => s.pic?.id && s.picVerse && !s.draft && inRange(b, s.at)).slice(0, 30)
+  await Promise.all([...(letters || []).filter((l) => l.pic?.id && inRange(b, l.at)).slice(0, 40), ...songArt].map(async (x) => {
+    const d = await getPicture(x.pic.id).catch(() => null)
+    if (d) pics.set(`art-${x.pic.id}`, Buffer.from(d.slice(d.indexOf(',') + 1), 'base64'))
+  }))
   const usable = photos.filter((p) => pics.has(p.id))
   const photosByMonth = {}
   for (const p of usable) (photosByMonth[ukDay(p.at).slice(0, 7)] ||= []).push(p)
@@ -504,8 +512,25 @@ export async function buildBook({ foreword, book } = {}) {
   // Letters and poems
   if (yearLetters.length || poems.length) {
     section('Letters & Poems', 'written for you')
-    for (const l of yearLetters) { page(); heading(printable(l.title || 'A letter'), l.at ? prettyAt(l.at) : ''); para(l.body || l.letter || l.text || ''); if (l.poem) { doc.moveDown(0.5); para(l.poem, { italic: true, align: 'center' }) } }
+    for (const l of yearLetters) {
+      page(); heading(printable(l.title || 'A letter'), l.at ? prettyAt(l.at) : ''); para(l.body || l.letter || l.text || ''); if (l.poem) { doc.moveDown(0.5); para(l.poem, { italic: true, align: 'center' }) }
+      // (his picture for this letter, on its own page after it)
+      if (l.pic?.id && pics.has(`art-${l.pic.id}`)) { page(); drawPhoto({ id: `art-${l.pic.id}`, caption: `A picture he made for “${l.title || 'this letter'}”` }, M, H - 2 * M - 6) }
+    }
     for (const c of poems) { page(); doc.moveDown(3); heading(printable(c.title)); para(c.poem, { italic: true, align: 'center', size: 13 }) }
+  }
+
+  // 🎶 His songs: just the verse he chose, with the picture he made for it
+  const songPages = songArt.filter((x) => pics.has(`art-${x.pic.id}`))
+  if (songPages.length) {
+    section('Songs & Pictures', 'a verse from each, as he chose it')
+    for (const x of songPages) {
+      page(); heading(printable(x.title || 'A song'), x.at ? prettyAt(x.at) : '')
+      para(String(x.picVerse).replace(/^\s*\[[^\]]*\]\s*$/gm, '').trim(), { italic: true, align: 'center', size: 12.5 })
+      doc.moveDown(0.8)
+      const top = doc.y, room = H - M - top - 6
+      if (room > 160) drawPhoto({ id: `art-${x.pic.id}` }, top, room); else { page(); drawPhoto({ id: `art-${x.pic.id}` }, M, H - 2 * M - 6) }
+    }
   }
 
   // Vows

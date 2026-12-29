@@ -849,8 +849,19 @@ export default async function handler(req, res) {
         const askedPic = asksForPicture(message)
         if (askedPic || await mayMakeSurprise()) {
           try {
-            picture = await makePicture(picTag.about, { surprise: !askedPic })
-            wrote.why.push(`🎨 He made you a picture${askedPic ? '' : ' (a surprise)'} — ${picture.model}${picture.cost ? `, about $${picture.cost.toFixed(3)}` : ''}`)
+            // (changing one of her photos: from this message, or the last one she sent with photos in the last 3 days)
+            let fromImage = ''
+            if (picTag.fromPhoto) {
+              const n = picTag.fromPhoto - 1
+              if (sentPhotos[n] || sentPhotos[0]) fromImage = sentPhotos[n] || sentPhotos[0]
+              else {
+                const lastWithPhotos = (await getHistory(80).catch(() => [])).filter((m) => m.role === 'user' && m.photoKey).pop()
+                if (lastWithPhotos) fromImage = (await redis('GET', `light:chatimg:${lastWithPhotos.photoKey}-${n}`).catch(() => null)) || (await redis('GET', `light:chatimg:${lastWithPhotos.photoKey}-0`).catch(() => null)) || ''
+              }
+            }
+            picture = await makePicture(picTag.about, { surprise: !askedPic, fromImage })
+            if (picTag.fromPhoto && !fromImage) wrote.why.push('🎨 (He wanted to change one of your photos, but Light couldn’t find it — so he made a new picture instead)')
+            wrote.why.push(`🎨 He ${fromImage ? 'changed your photo into a new picture' : 'made you a picture'}${askedPic ? '' : ' (a surprise)'} — ${picture.model}${picture.cost ? `, about $${picture.cost.toFixed(3)}` : ''}`)
           } catch (err) {
             wrote.why.push(`🎨 He tried to make you a picture, but it didn't work: ${String(err.message || err).slice(0, 160)}`)
             reply = `${reply}

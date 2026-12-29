@@ -87,8 +87,8 @@ export default async function handler(req, res) {
         return res.status(200).json({ reading: await talkAboutReading(String(req.body.readingTalk.id), req.body.readingTalk.message.trim()) })
       }
       if (req.body?.conclude) return res.status(200).json({ talk: await concludeItem(String(req.body.conclude)) })
-      if (req.body?.talkId && typeof req.body.message === 'string' && req.body.message.trim()) {
-        return res.status(200).json({ talk: await talkAbout(String(req.body.talkId), req.body.message.trim()) })
+      if (req.body?.talkId && typeof req.body.message === 'string' && (req.body.message.trim() || req.body.image)) {
+        return res.status(200).json({ talk: await talkAbout(String(req.body.talkId), req.body.message.trim(), { image: req.body.image, thumb: req.body.thumb }) })
       }
 
       // An article he read → is there a free book it's about, and which chapter does he mention?

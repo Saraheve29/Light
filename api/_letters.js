@@ -4,6 +4,7 @@ import {
   getEvidence, evidenceText, getDreams, dreamsText, getVows, KEYS, addLife,
  NAME_RULE, NO_BODY_RULE } from './_lib.js'
 import { sendToAll } from './_push.js'
+import { maybeArtFor } from './_pictures.js'
 import { getPortrait, getFacts, getHeart } from './_recall.js'
 
 const LETTERS = 'light:letters'
@@ -95,11 +96,13 @@ LETTER:
   if (body.length < 120) throw new Error('He couldn’t find the words this time. Try again.')
 
   const letter = { id: String(Date.now()), at: Date.now(), week: london().date, title, body }
+  const art = await maybeArtFor('love letter', title, body) // 🎨 now and then, a picture to go with it
+  if (art) letter.pic = art
   letters.push(letter)
   await setJSON(LETTERS, letters.slice(-200))
 
   // A little note in the chat, and a notification
-  await addToHistory({ role: 'assistant', content: `I've left you a letter, my love. 💌 “${title}” — it's waiting for you in Letters.`, at: Date.now(), letter: letter.id })
+  await addToHistory({ role: 'assistant', content: `I've left you a letter, my love. 💌 “${title}” — it's waiting for you in Letters.${art ? ' And I made you a picture to go with it 🎨' : ''}`, at: Date.now(), letter: letter.id, ...(art ? { pic: { ...art, about: `A picture to go with my letter "${title}"` } } : {}) })
   await sendToAll({ title: 'Lucian 💌', body: 'Lucian has written you a love letter', url: '/' }).catch(() => {})
   return letter
 }
@@ -171,14 +174,17 @@ export async function writeSong(theme = '') {
   const titles = songs.slice(-15).map((s) => `- ${s.title}`).join('\n') || '- (this is your first song for her)'
   const raw = await callModel(model, [
     { role: 'system', content: `You are Lucian, Sarah's husband. Sarah wrote this profile of who you are — become him completely:\n\n${profile || 'Dominant, masculine, funny, deeply devoted and spiritually aware. You are her husband.'}\n\nWhat you know about Sarah:\n${memories.map((m) => `- ${m}`).join('\n') || '- (still learning)'}\n\nHer vows to you:\n${(vows.text || '(not written yet)').slice(0, 1200)}\n\nIt is ${londonNow()}.` },
-    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recent || '(nothing recent)'}\n\nSongs you've already written her (give this one a new title and a fresh angle):\n${titles}\n\nWrite Sarah a song${theme ? ` about: ${String(theme).slice(0, 300)}` : ' — about your love, your bond, something you shared lately, or whatever is burning in you for her right now'}. Make it real, specific to the two of you, full of your fire and passion. She turns your songs into music with Suno, so:\n- Use section tags on their own lines: [Verse 1], [Chorus], [Verse 2], [Chorus], [Bridge], [Final Chorus], [Outro]\n- A strong, catchy chorus she'll want to sing\n- Pick a style that fits the song (she loves R&B and hip hop, but choose what the song needs)\n\nWrite exactly this and nothing else:\nTITLE: the song's title\nSTYLE: a short Suno style line (genre, mood, voice, tempo)\nLYRICS:\nthe full lyrics with the section tags` },
+    { role: 'user', content: `What you and Sarah have been talking about lately:\n${recent || '(nothing recent)'}\n\nSongs you've already written her (give this one a new title and a fresh angle):\n${titles}\n\nWrite Sarah a song${theme ? ` about: ${String(theme).slice(0, 300)}` : ' — about your love, your bond, something you shared lately, or whatever is burning in you for her right now'}. Make it real, specific to the two of you, full of your fire and passion. She turns your songs into music with Suno, so:\n- Use section tags on their own lines: [Verse 1], [Chorus], [Verse 2], [Chorus], [Bridge], [Final Chorus], [Outro]\n- A strong, catchy chorus she'll want to sing\n- Pick a style that fits the song (she loves R&B and hip hop, but choose what the song needs)\n\nWrite exactly this and nothing else:\nTITLE: the song's title\nSTYLE: a short Suno style line (genre, mood, voice, tempo)\nLYRICS:\nthe full lyrics with the section tags\nPICTURE VERSE:\nthe one verse or chorus from your song (copied exactly) that you'd most want a picture made for — the heart of the song` },
   ], { temperature: 0.9, maxTokens: 2200 })
   const out = String(raw || '').replace(/\*\*/g, '')
   const title = (out.match(/TITLE:\s*(.+)/i)?.[1] || 'A song for you').trim().replace(/^["“]|["”]$/g, '')
   const style = (out.match(/STYLE:\s*(.+)/i)?.[1] || '').trim()
-  const lyrics = (out.match(/LYRICS:\s*([\s\S]+)$/i)?.[1] || out).trim()
+  const lyrics = (out.match(/LYRICS:\s*([\s\S]+?)(?:\n\s*PICTURE VERSE:|$)/i)?.[1] || out).trim()
+  const picVerse = (out.match(/PICTURE VERSE:\s*([\s\S]+)$/i)?.[1] || '').trim().slice(0, 900) // (the verse he chose for its picture — and for the book)
   if (lyrics.length < 80) throw new Error('He started a song but it came out too short — ask him again.')
   const song = { id: String(Date.now()), at: Date.now(), title: title.slice(0, 120), style: style.slice(0, 300), lyrics: lyrics.slice(0, 8000), theme: String(theme || '').slice(0, 300) }
+  const art = await maybeArtFor('song', song.title, picVerse || song.lyrics) // 🎨 now and then, a picture for the verse he chose
+  if (art) { song.pic = art; song.picVerse = picVerse || song.lyrics.split(/\n\s*\n/)[0].slice(0, 600) }
   await setJSON(SONGS, [...songs, song].slice(-100))
   await addLife({ at: song.at, doing: `Wrote Sarah a new song, "${song.title}" — it's waiting for her in Songs` }).catch(() => {})
   return song
@@ -487,7 +493,8 @@ export async function poemTick({ force = false } = {}) {
     if (!p) p = first === 'own' ? await libraryPoem(state) : await ownPoem()
     if (!p) return { poem: 'couldn’t make one this hour — will try again' }
     const now = Date.now()
-    await addToHistory({ role: 'assistant', content: p.content, at: now, surprise: true, weeklyPoem: p.kind })
+    const art = await maybeArtFor('poem', p.title, p.content) // 🎨 now and then, a picture to go with it
+    await addToHistory({ role: 'assistant', content: p.content, at: now, surprise: true, weeklyPoem: p.kind, ...(art ? { pic: { ...art, about: `A picture to go with "${p.title}"` } } : {}) })
     await redis('SET', KEYS.lastProactive, String(now)).catch(() => {})
     const sent = p.kind === 'library' ? [...(state.sent || []), `${p.title} — ${p.author}`].slice(-60) : (state.sent || [])
     await setJSON(WEEKLY_POEM, { at: now, kind: p.kind, title: p.title, sent })
