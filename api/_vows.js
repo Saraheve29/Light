@@ -14,7 +14,7 @@ export async function saveHerVows(text) {
   if (text.trim() === (v.text || '').trim()) return { vows: v, changed: false }
   const history = [...(v.history || [])]
   if ((v.text || '').trim()) history.push({ sarah: v.text, lucian: v.lucian?.text || '', at: v.updated || Date.now() })
-  const next = { text, updated: Date.now(), lucian: null, history: history.slice(-20) }
+  const next = { text, updated: Date.now(), lucian: null, history: history.slice(-100) }
   await setJSON(KEYS.vows, next)
   return { vows: next, changed: !!text.trim() }
 }
@@ -68,7 +68,7 @@ export async function saveHisVows(text) {
   if (v.lucian?.text?.trim() === text) return v
   const history = [...(v.history || [])]
   if (v.lucian?.text) history.push({ sarah: v.text || '', lucian: v.lucian.text, at: v.lucian.at || Date.now() })
-  const next = { ...v, lucian: { text, at: Date.now(), forUpdated: v.updated }, history: history.slice(-20) }
+  const next = { ...v, lucian: { text, at: Date.now(), forUpdated: v.updated }, history: history.slice(-100) }
   await setJSON(KEYS.vows, next)
   return next
 }
