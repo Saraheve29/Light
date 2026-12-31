@@ -507,10 +507,11 @@ export async function poemTick({ force = false } = {}) {
 // ---------- What's been said elsewhere in Light ----------
 // Talks under his songs, her songs, his letters and his readings happen outside chat. This gathers the recent ones
 // (last few days) so in chat he knows what she's already told him — and doesn't ask her opinion twice.
-export async function elsewhereText({ days = 4, max = 3500 } = {}) {
+export async function elsewhereText({ days = 4, max = 3500, full = false } = {}) {
   const since = Date.now() - days * 86400000
   const recentBits = (thread) => (thread || []).filter((m) => (m.at || 0) >= since)
-  const said = (thread) => recentBits(thread).slice(-6).map((m) => `${m.role === 'user' ? 'Sarah' : 'You'}: ${String(m.content).replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')
+  // (text chat: every word of the last 12 messages in each room · calls: a short version, so he answers quickly)
+  const said = (thread) => recentBits(thread).slice(full ? -12 : -6).map((m) => `${m.role === 'user' ? 'Sarah' : 'You'}: ${String(m.content).replace(/\s+/g, ' ').slice(0, full ? 3000 : 300)}`).join('\n')
   const [songs, herSongs, letters, readings] = await Promise.all([
     getSongs().catch(() => []), getHerSongs().catch(() => []), getLetters().catch(() => []),
     getJSON('light:readings', []).catch(() => []),

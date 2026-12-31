@@ -350,7 +350,7 @@ export default async function handler(req, res) {
         getMoods().catch(() => ({ notes: [], patterns: '' })),
         getPortrait().catch(() => ''),
         getFacts().catch(() => ''),
-        elsewhereText({ max: voice ? 1500 : 3500 }).catch(() => ''),
+        elsewhereText(voice ? { max: 1500 } : { max: 16000, full: true }).catch(() => ''),
         Promise.all([getSongs(), getDesk()]).then(([sg, dk]) => songDraftsText(sg, dk)).catch(() => ''),
         getStars().catch(() => []),
       ])
